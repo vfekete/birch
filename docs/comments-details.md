@@ -1,0 +1,129 @@
+# Comment details
+
+Source comments stay short. When a piece of code needs a longer "why", the
+comment ends with a marker like `[N]` pointing to the entry with the same
+number below. Numbers are global across the project and never reused.
+
+---
+
+## splash/main.c
+
+### [1] Why the splash is plain C + Xlib and not Qt
+
+The splash has to appear before Python and Qt finish loading. A splash
+written with Qt would pay Qt's own start-up cost first, which is exactly the
+delay it's meant to hide (the yata project measured 26–53 s for Qt-based
+prototypes against about 19 ms for an Xlib one). So the splash links only
+Xlib + Xinerama. The image is decoded to raw RGB at build time
+(`generate_assets.sh` → `assets.h`), so no image library runs at start-up.
+
+Animation: the book fades in, then the tree is revealed outward from the
+trunk base, with the horizontal distance stretched so the trunk grows up
+before the crown spreads sideways. A bright band marks the growing edge.
+While waiting for the app it "breathes" slightly. The logo's alpha comes
+from `splash/logo.png` (see [6]). It's premultiplied once at start-up,
+because a 32-bit ARGB visual under a compositor expects premultiplied
+pixels. Without an ARGB visual, the logo is blended onto a dark grey square.
+
+It's X11 only. On Wayland it runs through XWayland. On systems without X11
+the app starts without a splash.
+
+## src/birch/splash_client.py
+
+### [2] Why every splash call swallows errors
+
+The splash is cosmetic. If it failed to build, crashed, or already timed
+out, the app must still start normally. So connecting retries briefly and
+then gives up, and sending ignores write errors and closes the socket. The
+splash itself also exits on its own when the app disconnects or after
+2 minutes, so a broken app can never leave it on screen.
+
+## src/birch/application.py
+
+### [3] Why `processEvents()` runs twice before "running"
+
+`show()` only schedules the window. The first real paint happens a few event
+loop iterations later. If "running" were sent right after `show()`, the
+splash could fade out onto a blank, unpainted window. Two `processEvents()`
+calls were enough in practice (same finding as in yata).
+
+## build.sh
+
+### [4] Why pyside6-deploy is called twice
+
+`pyside6-deploy --init` writes `pysidedeploy.spec` without building. The
+script then edits the spec: it sets our icon (the default is PySide's own)
+and adds Nuitka `--include-data-files` arguments for the splash binary and
+the runtime icon. Neither is visible to Nuitka's import scan. The second
+call does the real build from the edited spec. The spec is passed with `-c`
+in the entry point's directory (`src/`), because pyside6-deploy always
+creates it there. Pointing `-c` anywhere else makes it regenerate a default
+spec on every run.
+
+The real build also passes `--no-install`. Since PySide6 6.12,
+pyside6-deploy runs `python -m pip freeze` before building, even when Nuitka
+and patchelf are already installed, and a uv-managed venv has no `pip`.
+With `--no-install` it only checks that the packages exist (they come from
+the uv `build` dependency group) and doesn't call pip.
+
+## src/birch/application.py (continued)
+
+### [5] Why some Qt messages are filtered out
+
+Some Qt platform messages show up during normal use and mean nothing for
+the user. Moving through menus on Wayland prints these:
+
+- `QWaylandTextInputv3::disableSurface … Trying to disable … but 0x0 is focused`:
+  Qt's input-method support complains that a popup lost focus before it was
+  registered.
+- `This plugin supports grabbing the mouse only for popup windows`: QMenu
+  asks for a mouse grab, which Wayland only allows for popups. The menus
+  work anyway.
+
+At startup, this one appears:
+
+- `qt.qpa.services: Failed to register with host portal … already associated
+  with an application ID`: the desktop portal already knows the app ID of
+  the parent process's D-Bus connection (e.g. when started from VS Code's
+  terminal).
+
+`birch/qt_messages.py` installs a Qt message handler that drops only
+messages containing these known fragments, and prints everything else. A
+logging-category rule isn't precise enough: the mouse-grab message shares
+the general `qt.qpa.wayland` category with useful warnings. `BIRCH_DEBUG=1`
+skips the filter.
+
+## scripts/make_transparent_logo.py
+
+### [6] How the painted checkerboard is removed
+
+The original logo was an opaque RGB image with a grey/white checkerboard
+painted in where the transparency should be. Since 2026-11-29,
+`assets/Neon Geometric Birch Tree Book.png` is the cleaned, really
+transparent version produced by this script at full resolution. For a file
+with real alpha, the script just scales it, and the steps below don't run.
+They stay in case a logo like that comes back.
+
+The art has a black sticker-style outline, so:
+
+1. Pixels that are light (≥ 205) and neutral (channel spread ≤ 10) are
+   checker candidates.
+2. Candidates connected to the image border are background.
+3. Enclosed candidate pockets (gaps between branches) are background if
+   either:
+   - they're large and contain plenty of both checker tones, or
+   - their inner pixels follow the checker grid: square size and phase are
+     read from the top row (19.6 px here), and the light/dark value must
+     match the square at that position. Inside the gaps, the painted
+     squares are darker than at the border (dark about 213–225 instead of
+     about 233), hence the wide ranges. A pocket must hit some dark squares.
+     The white birch trunk is light everywhere, so it never matches dark
+     squares and is kept.
+   Only inner pixels are scored, because a small pocket's rim is blended
+   with the black outline.
+4. Neutral pixels within 2 px of the background (scaled with resolution) are
+   the anti-aliased black outline mixed with the checker. They become black
+   with alpha `255 - lightness`, i.e. un-mixed as "black over white".
+
+By default it works at 512 px. It works at full resolution when a larger
+output is requested (about 2 s for 1254 px).
