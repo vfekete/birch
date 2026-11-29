@@ -17,13 +17,13 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QSplitter,
     QStackedWidget,
-    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
 from birch import APP_AUTHOR, APP_NAME, __version__
 from birch.document import StoryDocument
+from birch.ui.editor.chapters_view import ChaptersView
 from birch.storage.birch_file import FILE_EXTENSION, BirchFileError
 from birch.settings import THEME_DARK, THEME_LIGHT, THEME_SYSTEM, Settings
 from birch.ui.settings_dialog import SettingsDialog
@@ -32,6 +32,7 @@ from birch.ui.theme import THEME_LABELS, apply_theme, is_dark
 SECTION_LIST_SIDE_PADDING = 10
 FILE_FILTER = f"Birch stories (*{FILE_EXTENSION})"
 CURSOR_SETTING = "cursor_position"
+ZOOM_SETTING = "zoom"
 
 
 @dataclass(frozen=True)
@@ -96,6 +97,11 @@ class MainWindow(QMainWindow):
 
         self._create_menus()
         self.statusBar().showMessage(f"{APP_NAME} {__version__}")
+        self.word_count_label = QLabel()
+        self.statusBar().addPermanentWidget(self.word_count_label)
+        self.chapters_view.word_count_changed.connect(
+            lambda words: self.word_count_label.setText(f"{words} words"))
+        self.chapters_view.refresh_chapters()
 
         self._loading_story = False
         self.autosave_timer = QTimer(self)
@@ -134,11 +140,13 @@ class MainWindow(QMainWindow):
 
     def _create_view(self, section: Section) -> QWidget:
         if section.key == "chapters":
-            self.manuscript_editor = QTextEdit()
+            self.chapters_view = ChaptersView()
+            self.manuscript_editor = self.chapters_view.editor
             self.manuscript_editor.setPlaceholderText(
-                "Manuscript draft. Chapters, search and minimap arrive in version 0.3.0."
+                "Start writing. Ctrl+Shift+Enter starts a new chapter."
             )
-            return self.manuscript_editor
+            self.chapters_view.message.connect(lambda text: self.statusBar().showMessage(text, 4000))
+            return self.chapters_view
         return PlaceholderView(section)
 
     def _create_menus(self) -> None:
@@ -158,7 +166,20 @@ class MainWindow(QMainWindow):
         quit_action.triggered.connect(self.close)
         file_menu.addAction(quit_action)
 
+        actions = self.chapters_view.actions
+        edit_menu = self.menuBar().addMenu("&Edit")
+        for key in ("undo", "redo", None, "cut", "copy", "paste", "duplicate", "delete", "select_all",
+                    None, "find", "replace"):
+            edit_menu.addSeparator() if key is None else edit_menu.addAction(actions[key])
+        format_menu = self.menuBar().addMenu("F&ormat")
+        for key in ("bold", "italic", "underline", None, "style_0", "style_1", "style_2", "style_3",
+                    None, "new_chapter", "scene_break"):
+            format_menu.addSeparator() if key is None else format_menu.addAction(actions[key])
+
         view_menu = self.menuBar().addMenu("&View")
+        for key in ("zoom_in", "zoom_out", "zoom_reset"):
+            view_menu.addAction(actions[key])
+        view_menu.addSeparator()
         theme_menu = view_menu.addMenu("&Theme")
         self.theme_actions: dict[str, QAction] = {}
         theme_group = QActionGroup(self)
@@ -213,6 +234,10 @@ class MainWindow(QMainWindow):
         story = self.document.story
         self._loading_story = True
         self.manuscript_editor.setHtml(story.manuscript_html)
+        self.manuscript_editor.normalize_headings()
+        self.manuscript_editor.document().clearUndoRedoStacks()
+        zoom = story.document_settings.get(ZOOM_SETTING, 100)
+        self.manuscript_editor.set_zoom(zoom if isinstance(zoom, int) else 100)
         cursor = self.manuscript_editor.textCursor()
         position = story.document_settings.get(CURSOR_SETTING, 0)
         if isinstance(position, int):
@@ -220,11 +245,13 @@ class MainWindow(QMainWindow):
             self.manuscript_editor.setTextCursor(cursor)
         self.manuscript_editor.document().setModified(False)
         self._loading_story = False
+        self.chapters_view.refresh_chapters()
 
     def _store_views_into_story(self) -> None:
         story = self.document.story
         story.manuscript_html = self.manuscript_editor.toHtml()
         story.document_settings[CURSOR_SETTING] = self.manuscript_editor.textCursor().position()
+        story.document_settings[ZOOM_SETTING] = self.manuscript_editor.zoom_percent
 
     def _update_title(self) -> None:
         self.setWindowTitle(f"{self.document.display_name}[*]")
@@ -340,7 +367,8 @@ class MainWindow(QMainWindow):
             apply_theme(application, theme)
         self._style_section_list()
         self.theme_actions[theme].setChecked(True)
-        self.manuscript_editor.setFont(self.settings.editor_font)
+        self.manuscript_editor.set_base_font(self.settings.editor_font)
+        self.chapters_view.set_delimiter_style(self.settings.delimiter_style)
         if self.settings.autosave_enabled:
             self.autosave_timer.start(self.settings.autosave_minutes * 60 * 1000)
         else:

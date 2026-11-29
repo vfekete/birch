@@ -5,6 +5,8 @@ from __future__ import annotations
 from PySide6.QtCore import QByteArray, QObject, QSettings, Signal
 from PySide6.QtGui import QFont
 
+from birch.ui.editor.ornaments import DEFAULT_DELIMITER_STYLE, DELIMITER_STYLES
+
 DEFAULT_FONT_FAMILY = "Serif"
 DEFAULT_FONT_SIZE = 12
 DEFAULT_AUTOSAVE_MINUTES = 2
@@ -18,6 +20,7 @@ THEMES = (THEME_SYSTEM, THEME_LIGHT, THEME_DARK)
 KEY_THEME = "appearance/theme"
 KEY_FONT_FAMILY = "editor/font_family"
 KEY_FONT_SIZE = "editor/font_size"
+KEY_DELIMITER_STYLE = "editor/chapter_delimiter"
 KEY_AUTOSAVE_ENABLED = "files/autosave_enabled"
 KEY_AUTOSAVE_MINUTES = "files/autosave_minutes"
 KEY_RECENT_FILES = "files/recent"
@@ -55,6 +58,17 @@ class Settings(QObject):
         self._store.setValue(KEY_FONT_FAMILY, font.family())
         self._store.setValue(KEY_FONT_SIZE, font.pointSize())
         self.changed.emit()
+
+    @property
+    def delimiter_style(self) -> str:
+        style = self._store.value(KEY_DELIMITER_STYLE, DEFAULT_DELIMITER_STYLE, type=str)
+        return style if style in DELIMITER_STYLES else DEFAULT_DELIMITER_STYLE
+
+    @delimiter_style.setter
+    def delimiter_style(self, style: str) -> None:
+        if style not in DELIMITER_STYLES:
+            raise ValueError(f"unknown delimiter style: {style}")
+        self._set(KEY_DELIMITER_STYLE, style)
 
     @property
     def autosave_enabled(self) -> bool:

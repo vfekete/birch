@@ -1,0 +1,124 @@
+import pytest
+from PySide6.QtCore import QMimeData
+from PySide6.QtGui import QFont, QTextCursor
+
+from birch.ui.editor.chapters import find_chapters
+from birch.ui.editor.manuscript_editor import CHAPTER_TOP_MARGIN, ManuscriptEditor
+from birch.ui.editor.ornaments import SCENE_BREAK_TEXT
+
+
+@pytest.fixture
+def editor(qtbot):
+    editor = ManuscriptEditor()
+    qtbot.addWidget(editor)
+    editor.set_base_font(QFont("Serif", 12))
+    return editor
+
+
+def type_text(editor, text):
+    editor.textCursor().insertText(text)
+
+
+def test_paragraph_level_and_chapter_heading(editor):
+    type_text(editor, "The beginning")
+    editor.set_paragraph_level(1)
+    block = editor.document().begin()
+    assert block.blockFormat().headingLevel() == 1
+    assert block.blockFormat().topMargin() == CHAPTER_TOP_MARGIN
+    assert [c.title for c in find_chapters(editor.document())] == ["The beginning"]
+    editor.set_paragraph_level(0)
+    assert editor.document().begin().blockFormat().headingLevel() == 0
+
+
+def test_insert_chapter_puts_cursor_in_new_paragraph(editor):
+    type_text(editor, "intro")
+    editor.insert_chapter("Chapter 1")
+    type_text(editor, "first words")
+    document = editor.document()
+    assert [document.findBlockByNumber(i).text() for i in range(3)] == ["intro", "Chapter 1", "first words"]
+    assert document.findBlockByNumber(1).blockFormat().headingLevel() == 1
+    assert document.findBlockByNumber(2).blockFormat().headingLevel() == 0
+
+
+def test_insert_chapter_in_empty_document_uses_first_block(editor):
+    editor.insert_chapter("Chapter 1")
+    assert editor.document().begin().text() == "Chapter 1"
+
+
+def test_scene_break_is_centred_text(editor):
+    type_text(editor, "scene one")
+    editor.insert_scene_break("diamonds")
+    block = editor.document().findBlockByNumber(1)
+    assert block.text() == SCENE_BREAK_TEXT["diamonds"]
+    assert block.blockFormat().alignment() & 0x4  # AlignHCenter
+
+
+def test_bold_toggle(editor):
+    type_text(editor, "word")
+    editor.selectAll()
+    editor.toggle_bold()
+    assert editor.document().begin().begin().fragment().charFormat().fontWeight() > 500
+    editor.toggle_bold()
+    assert editor.document().begin().begin().fragment().charFormat().fontWeight() <= 500
+
+
+def test_zoom_limits_and_signal(editor, qtbot):
+    with qtbot.waitSignal(editor.zoom_changed):
+        editor.zoom_in()
+    assert editor.zoom_percent == 110
+    assert editor.font().pointSizeF() == pytest.approx(13.2)
+    editor.set_zoom(1000)
+    assert editor.zoom_percent == 300
+    editor.set_zoom(1)
+    assert editor.zoom_percent == 50
+    editor.reset_zoom()
+    assert editor.font().pointSizeF() == pytest.approx(12)
+
+
+def test_paste_drops_pictures(editor):
+    mime = QMimeData()
+    mime.setHtml('<p>before<img src="data:image/png;base64,AAAA">after</p>')
+    editor.insertFromMimeData(mime)
+    assert editor.toPlainText() == "beforeafter"
+    assert "<img" not in editor.toHtml()
+    image_only = QMimeData()
+    image_only.setImageData(QFont())  # anything non-text
+    assert not editor.canInsertFromMimeData(image_only)
+
+
+def test_duplicate_selection_and_paragraph(editor):
+    type_text(editor, "abc")
+    cursor = editor.textCursor()
+    cursor.setPosition(0)
+    cursor.setPosition(2, QTextCursor.MoveMode.KeepAnchor)
+    editor.setTextCursor(cursor)
+    editor.duplicate()
+    assert editor.toPlainText() == "ababc"
+    editor.document().undo()
+    assert editor.toPlainText() == "abc"
+    cursor.clearSelection()
+    editor.setTextCursor(cursor)
+    editor.duplicate()
+    assert editor.toPlainText() == "abc\nabc"
+
+
+def test_escape_clears_selection(editor, qtbot):
+    from PySide6.QtCore import Qt
+    type_text(editor, "abc")
+    editor.selectAll()
+    qtbot.keyClick(editor, Qt.Key.Key_Escape)
+    assert not editor.textCursor().hasSelection()
+
+
+def test_normalize_headings_after_plain_html(editor):
+    editor.setHtml('<h1 style="margin-top:0px">Old</h1><p>x</p>')
+    editor.normalize_headings()
+    assert editor.document().begin().blockFormat().topMargin() == CHAPTER_TOP_MARGIN
+
+
+def test_delimiters_paint_without_errors(editor, qtbot):
+    editor.setHtml("<h1>One</h1><p>a</p><h1>Two</h1><p>b</p>")
+    editor.show()
+    for style in ("diamonds", "line", "asterism", "stars", "none"):
+        editor.delimiter_style = style
+        editor.viewport().repaint()

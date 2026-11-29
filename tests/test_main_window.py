@@ -24,7 +24,8 @@ def test_every_section_has_a_view(qtbot, settings):
     for row in range(len(SECTIONS)):
         window.section_list.setCurrentRow(row)
         assert window.section_stack.currentIndex() == row
-    assert window.section_stack.widget(0) is window.manuscript_editor
+    assert window.section_stack.widget(0) is window.chapters_view
+    assert window.chapters_view.editor is window.manuscript_editor
     assert isinstance(window.section_stack.widget(1), PlaceholderView)
 
 

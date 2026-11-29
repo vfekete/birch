@@ -2,6 +2,31 @@
 
 Follows [semantic versioning](https://semver.org).
 
+## 0.3.0 — Chapter editor
+- Rich-text manuscript editor with a toolbar and Edit / Format menus: undo,
+  redo, cut, copy, paste, duplicate, delete, select all; bold, italic,
+  underline; paragraph styles (normal text, chapter heading, heading 2
+  and 3). Pictures are dropped when pasting.
+- Chapters: every "Chapter heading" starts one. New chapter inserts
+  "Chapter N" with a paragraph to type in.
+- Chapter list: click to jump; reorder by drag and drop or ▲ ▼; duplicate,
+  delete, and cut, copy or paste whole chapters (right-click). Each is one
+  undo step. The tooltip shows the chapter's word count.
+- Chapter delimiter drawn between chapters, chosen in Settings: three
+  diamonds, line, asterism, stars or none. Scene breaks are centred text
+  lines in the same style.
+- Context search (Ctrl+F): every hit listed with its chapter and the
+  surrounding text; click to jump. Match case, whole words, Replace and
+  Replace all (Ctrl+H).
+- Minimap next to the editor: click to jump, drag the highlighted box to
+  scroll.
+- Zoom (Ctrl+wheel, Ctrl+plus, Ctrl+minus, Ctrl+0), 50–300 %, remembered per
+  story. Word count in the status bar.
+
+Shortcuts: Ctrl+Shift+Enter new chapter · Ctrl+Alt+Enter scene break ·
+Ctrl+Alt+0/1/2/3 normal text / chapter heading / heading 2 / heading 3 ·
+Ctrl+B/I/U · Ctrl+D duplicate · Esc clears the selection or closes search.
+
 ## 0.2.0 — Story file
 - Stories are saved as one `.birch` file (a ZIP of JSON and HTML, see
   `docs/file-format.md`). Saving is atomic, and the previous version is

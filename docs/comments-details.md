@@ -127,3 +127,33 @@ The art has a black sticker-style outline, so:
 
 By default it works at 512 px. It works at full resolution when a larger
 output is requested (about 2 s for 1254 px).
+
+## src/birch/ui/editor/chapters.py
+
+### [7] Why chapter operations rewrite every chapter
+
+A chapter is the text from one Heading 1 block up to the next. Moving,
+duplicating, deleting or pasting chapters is done by:
+
+1. Taking every chapter as a text fragment plus its heading's block format.
+2. Changing that Python list.
+3. Replacing the whole span from the first heading to the end of the
+   document with the new list, inside one `beginEditBlock`/`endEditBlock`.
+
+This makes each operation a single undo step. Text before the first
+chapter is never touched.
+
+Two Qt details forced this design (both found by experiment):
+
+- A fragment selected from the start of a block doesn't carry that block's
+  format. A chapter moved as a plain fragment came back as a normal
+  paragraph instead of a heading, so `write_chapters` stores and reapplies
+  the heading's `QTextBlockFormat`. Character formats (bold, size) do
+  survive inside the fragment.
+- Moving one chapter by deleting and reinserting its range breaks at the
+  document edges: the last chapter has no trailing paragraph separator,
+  and the first may start at position 0. Rewriting the whole span avoids
+  all those special cases.
+
+Cost: about 65 ms for a 100,000-word manuscript with 30 chapters, measured
+offscreen.
