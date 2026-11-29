@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QKeySequence
+from PySide6.QtCore import Qt, QTime, QTimer
+from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QKeySequence, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
+    QFileDialog,
     QLabel,
     QListWidget,
     QListWidgetItem,
@@ -21,11 +23,15 @@ from PySide6.QtWidgets import (
 )
 
 from birch import APP_AUTHOR, APP_NAME, __version__
+from birch.document import StoryDocument
+from birch.storage.birch_file import FILE_EXTENSION, BirchFileError
 from birch.settings import THEME_DARK, THEME_LIGHT, THEME_SYSTEM, Settings
 from birch.ui.settings_dialog import SettingsDialog
 from birch.ui.theme import THEME_LABELS, apply_theme, is_dark
 
 SECTION_LIST_SIDE_PADDING = 10
+FILE_FILTER = f"Birch stories (*{FILE_EXTENSION})"
+CURSOR_SETTING = "cursor_position"
 
 
 @dataclass(frozen=True)
@@ -61,10 +67,11 @@ class PlaceholderView(QWidget):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, settings: Settings, parent: QWidget | None = None) -> None:
+    def __init__(self, settings: Settings, document: StoryDocument | None = None,
+                 parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.settings = settings
-        self.setWindowTitle(APP_NAME)
+        self.document = document or StoryDocument(self)
         self.resize(1200, 800)
 
         self.section_list = QListWidget()
@@ -90,10 +97,17 @@ class MainWindow(QMainWindow):
         self._create_menus()
         self.statusBar().showMessage(f"{APP_NAME} {__version__}")
 
+        self._loading_story = False
+        self.autosave_timer = QTimer(self)
+        self.autosave_timer.timeout.connect(self.autosave)
+        self._connect_document()
+
         settings.changed.connect(self.apply_settings)
         self.apply_settings()
         self._restore_window()
         self.fit_section_list()
+        self._load_story_into_views()
+        self._update_title()
 
         application = QApplication.instance()
         if application is not None:
@@ -129,6 +143,16 @@ class MainWindow(QMainWindow):
 
     def _create_menus(self) -> None:
         file_menu = self.menuBar().addMenu("&File")
+        self.new_action = self._add_action(file_menu, "&New", QKeySequence.StandardKey.New, self.new_story)
+        self.open_action = self._add_action(file_menu, "&Open…", QKeySequence.StandardKey.Open, self.open_story)
+        self.recent_menu = file_menu.addMenu("Open &Recent")
+        self.recent_menu.aboutToShow.connect(self._fill_recent_menu)
+        file_menu.addSeparator()
+        self.save_action = self._add_action(file_menu, "&Save", QKeySequence.StandardKey.Save, self.save_story)
+        self.save_as_action = self._add_action(
+            file_menu, "Save &As…", QKeySequence.StandardKey.SaveAs, self.save_story_as
+        )
+        file_menu.addSeparator()
         quit_action = QAction("&Quit", self)
         quit_action.setShortcut(QKeySequence.StandardKey.Quit)
         quit_action.triggered.connect(self.close)
@@ -160,6 +184,155 @@ class MainWindow(QMainWindow):
         about_action.triggered.connect(self.show_about)
         help_menu.addAction(about_action)
 
+    def _add_action(self, menu, text: str, shortcut, slot) -> QAction:
+        action = QAction(text, self)
+        action.setShortcut(shortcut)
+        action.triggered.connect(slot)
+        menu.addAction(action)
+        return action
+
+    # --- document ---------------------------------------------------------
+
+    def _connect_document(self) -> None:
+        self.manuscript_editor.document().modificationChanged.connect(self._editor_modification_changed)
+        self.document.modified_changed.connect(self._document_modified_changed)
+        self.document.story_replaced.connect(self._load_story_into_views)
+        self.document.path_changed.connect(self._update_title)
+        self.document.about_to_save.connect(self._store_views_into_story)
+
+    def _editor_modification_changed(self, modified: bool) -> None:
+        if modified and not self._loading_story:
+            self.document.set_modified(True)
+
+    def _document_modified_changed(self, modified: bool) -> None:
+        self.setWindowModified(modified)
+        if not modified:
+            self.manuscript_editor.document().setModified(False)
+
+    def _load_story_into_views(self) -> None:
+        story = self.document.story
+        self._loading_story = True
+        self.manuscript_editor.setHtml(story.manuscript_html)
+        cursor = self.manuscript_editor.textCursor()
+        position = story.document_settings.get(CURSOR_SETTING, 0)
+        if isinstance(position, int):
+            cursor.setPosition(min(max(position, 0), self.manuscript_editor.document().characterCount() - 1))
+            self.manuscript_editor.setTextCursor(cursor)
+        self.manuscript_editor.document().setModified(False)
+        self._loading_story = False
+
+    def _store_views_into_story(self) -> None:
+        story = self.document.story
+        story.manuscript_html = self.manuscript_editor.toHtml()
+        story.document_settings[CURSOR_SETTING] = self.manuscript_editor.textCursor().position()
+
+    def _update_title(self) -> None:
+        self.setWindowTitle(f"{self.document.display_name}[*]")
+        self.setWindowModified(self.document.modified)
+
+    def maybe_save(self) -> bool:
+        """Asks about unsaved changes. False means the user cancelled."""
+        if not self.document.modified:
+            return True
+        answer = QMessageBox.question(
+            self,
+            "Unsaved changes",
+            f"Save changes to {self.document.display_name}?",
+            QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard
+            | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Save,
+        )
+        if answer == QMessageBox.StandardButton.Save:
+            return self.save_story()
+        return answer == QMessageBox.StandardButton.Discard
+
+    def new_story(self) -> None:
+        if self.maybe_save():
+            self.document.new()
+            self.statusBar().showMessage("New story", 3000)
+
+    def open_story(self) -> None:
+        if not self.maybe_save():
+            return
+        path = self.ask_open_path()
+        if path:
+            self.open_path(path)
+
+    def open_path(self, path: str) -> bool:
+        """Opens without asking about unsaved changes; the caller does that."""
+        try:
+            self.document.open(path)
+        except BirchFileError as error:
+            QMessageBox.critical(self, "Cannot open story", str(error))
+            if not Path(path).exists():
+                self.settings.remove_recent_file(str(Path(path).resolve()))
+            return False
+        self._remember_path()
+        self.statusBar().showMessage(f"Opened {self.document.display_name}", 3000)
+        return True
+
+    def save_story(self) -> bool:
+        if self.document.path is None:
+            return self.save_story_as()
+        return self._save_to(None)
+
+    def save_story_as(self) -> bool:
+        path = self.ask_save_path()
+        return self._save_to(path) if path else False
+
+    def _save_to(self, path: str | None) -> bool:
+        try:
+            self.document.save(path)
+        except BirchFileError as error:
+            QMessageBox.critical(self, "Cannot save story", str(error))
+            return False
+        self._remember_path()
+        self.statusBar().showMessage(f"Saved {self.document.display_name}", 3000)
+        return True
+
+    def autosave(self) -> None:
+        if not (self.settings.autosave_enabled and self.document.modified and self.document.path):
+            return
+        try:
+            self.document.save()
+        except BirchFileError as error:
+            self.statusBar().showMessage(f"Autosave failed: {error}")
+            return
+        self.statusBar().showMessage(f"Autosaved at {QTime.currentTime().toString('HH:mm')}", 5000)
+
+    def _remember_path(self) -> None:
+        if self.document.path:
+            self.settings.add_recent_file(str(self.document.path))
+            self.settings.last_directory = str(self.document.path.parent)
+
+    def _fill_recent_menu(self) -> None:
+        self.recent_menu.clear()
+        recent = self.settings.recent_files
+        for path in recent:
+            action = self.recent_menu.addAction(path)
+            action.triggered.connect(lambda _checked=False, chosen=path: self._open_recent(chosen))
+        if not recent:
+            self.recent_menu.addAction("No recent stories").setEnabled(False)
+        self.recent_menu.addSeparator()
+        clear = self.recent_menu.addAction("Clear list")
+        clear.setEnabled(bool(recent))
+        clear.triggered.connect(self.settings.clear_recent_files)
+
+    def _open_recent(self, path: str) -> None:
+        if self.maybe_save():
+            self.open_path(path)
+
+    def ask_open_path(self) -> str:
+        path, _ = QFileDialog.getOpenFileName(self, "Open story", self.settings.last_directory, FILE_FILTER)
+        return path
+
+    def ask_save_path(self) -> str:
+        start = str(self.document.path) if self.document.path else self.settings.last_directory
+        path, _ = QFileDialog.getSaveFileName(self, "Save story", start, FILE_FILTER)
+        return path
+
+    # --- settings ---------------------------------------------------------
+
     def apply_settings(self) -> None:
         theme = self.settings.theme
         application = QApplication.instance()
@@ -168,6 +341,10 @@ class MainWindow(QMainWindow):
         self._style_section_list()
         self.theme_actions[theme].setChecked(True)
         self.manuscript_editor.setFont(self.settings.editor_font)
+        if self.settings.autosave_enabled:
+            self.autosave_timer.start(self.settings.autosave_minutes * 60 * 1000)
+        else:
+            self.autosave_timer.stop()
 
     def _set_theme(self, theme: str) -> None:
         self.settings.theme = theme
@@ -213,6 +390,9 @@ class MainWindow(QMainWindow):
             self.restoreState(state)
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        if not self.maybe_save():
+            event.ignore()
+            return
         self.settings.save_window(self.saveGeometry(), self.saveState())
         self.settings.sync()
         super().closeEvent(event)

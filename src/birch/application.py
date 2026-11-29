@@ -36,6 +36,8 @@ def run_application(arguments: argparse.Namespace, splash: SplashClient) -> int:
     splash.stage("creating_window")
     window = MainWindow(Settings())
     window.show()
+    if arguments.file:
+        window.open_path(arguments.file)
 
     # Wait for the first real paint before letting the splash go (see docs/comments-details.md [3]).
     application.processEvents()

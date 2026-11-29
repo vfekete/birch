@@ -8,5 +8,5 @@ characters, places, events, inspirations and timelines, all in one file.
 - Build a single-file binary: `./build.sh` → `dist/birch-X.Y.Z`
 - Tests: `uv run pytest`
 
-See [docs/BUILD.md](docs/BUILD.md) for details and [ai/plan.md](ai/plan.md)
+See [docs/BUILD.md](docs/BUILD.md) for details, [docs/file-format.md](docs/file-format.md) for the story file format, and [ai/plan.md](ai/plan.md)
 for the roadmap.

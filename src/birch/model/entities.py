@@ -1,0 +1,59 @@
+"""Story entities shown on the boards; linked to each other by id."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from birch.model.serialization import new_id
+
+
+@dataclass
+class Character:
+    name: str = ""
+    age: str = ""
+    birth_date: str = ""
+    birthplace_id: str | None = None
+    nature: str = ""
+    notes: str = ""
+    id: str = field(default_factory=new_id)
+
+
+@dataclass
+class Place:
+    name: str = ""
+    description: str = ""
+    details: str = ""
+    character_ids: list[str] = field(default_factory=list)
+    id: str = field(default_factory=new_id)
+
+
+@dataclass
+class Event:
+    title: str = ""
+    rough_time: str = ""
+    character_ids: list[str] = field(default_factory=list)
+    place_id: str | None = None
+    notes: str = ""
+    used: bool = False
+    id: str = field(default_factory=new_id)
+
+
+@dataclass
+class Inspiration:
+    title: str = ""
+    notes: str = ""
+    tags: list[str] = field(default_factory=list)
+    link: str = ""
+    id: str = field(default_factory=new_id)
+
+
+@dataclass
+class Relationship:
+    """Typed link between two characters; mutual means it reads the same both ways."""
+
+    from_id: str = ""
+    to_id: str = ""
+    kind: str = ""
+    mutual: bool = True
+    notes: str = ""
+    id: str = field(default_factory=new_id)

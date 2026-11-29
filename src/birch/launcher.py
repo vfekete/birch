@@ -12,7 +12,7 @@ from birch.splash_client import SplashClient, launch_bundled_splash
 def parse_arguments(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="birch", description=f"{APP_NAME} story editor")
     parser.add_argument("--version", action="version", version=f"{APP_NAME} {__version__}")
-    parser.add_argument("file", nargs="?", help="story file to open (from v0.2.0)")
+    parser.add_argument("file", nargs="?", help="story file (.birch) to open")
     return parser.parse_known_args(argv)[0]
 
 

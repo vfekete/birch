@@ -1,0 +1,34 @@
+# The `.birch` file format
+
+A story is one `.birch` file: a ZIP archive with five members, all UTF-8 text.
+You can open it with any ZIP tool to look inside or rescue content.
+
+| Member | Content |
+| --- | --- |
+| `manifest.json` | `format` (integer, currently `1`), `app_version`, `title`, `created`, `modified` (ISO 8601, UTC) |
+| `manuscript.html` | the whole manuscript as Qt rich-text HTML (chapters are headings inside it) |
+| `entities.json` | `characters`, `places`, `events`, `inspirations`, `relationships`: lists of objects with a stable `id` |
+| `timelines.json` | list of timeline variants, each with `name`, `nodes` (`title`, `start`, `end`, `lane`, `event_id`) and `edges` (`from_id`, `to_id`, `label`) |
+| `document_settings.json` | per-story settings, e.g. `cursor_position`, `created` |
+
+Entities refer to each other by `id` (for example `Place.character_ids`,
+`Event.place_id`, `Relationship.from_id`/`to_id`).
+
+## Compatibility rules
+- Unknown fields are ignored and missing fields get their defaults, so small
+  additions don't need a new `format` number.
+- A breaking change increases `format` and adds a migration
+  (`MIGRATIONS` in `src/birch/storage/birch_file.py`) that upgrades the
+  previous version on load.
+- A file with a higher `format` than the app knows is refused with a
+  message asking to update Birch. It's never silently opened and rewritten.
+
+## Saving
+1. Everything is written to a temporary file next to the target and flushed
+   to disk.
+2. The previous version is copied to `<name>.birch.bak`.
+3. The temporary file is renamed over the target, which is atomic on the
+   same file system.
+
+If anything fails, the original file is left untouched and no temporary
+file is left behind.
