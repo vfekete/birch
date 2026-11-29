@@ -1,10 +1,9 @@
-"""Settings dialog for the user-optional (OFU) options."""
+"""Settings dialog for the user-optional (OFU) options. Theme lives in View > Theme."""
 
 from __future__ import annotations
 
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
-    QComboBox,
     QDialog,
     QDialogButtonBox,
     QFontComboBox,
@@ -14,13 +13,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from birch.settings import THEME_DARK, THEME_LIGHT, THEME_SYSTEM, Settings
-
-THEME_LABELS = {
-    THEME_SYSTEM: "Follow system",
-    THEME_LIGHT: "Light",
-    THEME_DARK: "Dark (night mode)",
-}
+from birch.settings import Settings
 
 
 class SettingsDialog(QDialog):
@@ -28,11 +21,6 @@ class SettingsDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Settings")
         self._settings = settings
-
-        self.theme_combo = QComboBox()
-        for theme, label in THEME_LABELS.items():
-            self.theme_combo.addItem(label, theme)
-        self.theme_combo.setCurrentIndex(self.theme_combo.findData(settings.theme))
 
         font = settings.editor_font
         self.font_family_combo = QFontComboBox()
@@ -42,7 +30,6 @@ class SettingsDialog(QDialog):
         self.font_size_spin.setValue(font.pointSize())
 
         form = QFormLayout()
-        form.addRow("Theme:", self.theme_combo)
         form.addRow("Editor font:", self.font_family_combo)
         form.addRow("Font size:", self.font_size_spin)
 
@@ -55,6 +42,5 @@ class SettingsDialog(QDialog):
         layout.addWidget(buttons)
 
     def accept(self) -> None:
-        self._settings.theme = self.theme_combo.currentData()
         self._settings.editor_font = QFont(self.font_family_combo.currentFont().family(), self.font_size_spin.value())
         super().accept()

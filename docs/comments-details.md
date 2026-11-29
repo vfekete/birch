@@ -68,15 +68,30 @@ the uv `build` dependency group) and doesn't call pip.
 
 ## src/birch/application.py (continued)
 
-### [5] Why `qt.qpa.wayland.textinput` messages are muted
+### [5] Why some Qt messages are filtered out
 
-On Wayland, moving through menus logs "QWaylandTextInputv3::disableSurface …
-Trying to disable … but 0x0 is focused". It's Qt's text-input (input method)
-support complaining that a popup menu surface lost focus before it was
-registered. It has no effect on the app. The category is disabled with
-`QLoggingCategory.setFilterRules`. A `QT_LOGGING_RULES` environment variable
-still takes precedence, so it can be turned back on for debugging, e.g.
-`QT_LOGGING_RULES="qt.qpa.wayland.textinput=true" ./run.sh`.
+Some Qt platform messages show up during normal use and mean nothing for
+the user. Moving through menus on Wayland prints these:
+
+- `QWaylandTextInputv3::disableSurface … Trying to disable … but 0x0 is focused`:
+  Qt's input-method support complains that a popup lost focus before it was
+  registered.
+- `This plugin supports grabbing the mouse only for popup windows`: QMenu
+  asks for a mouse grab, which Wayland only allows for popups. The menus
+  work anyway.
+
+At startup, this one appears:
+
+- `qt.qpa.services: Failed to register with host portal … already associated
+  with an application ID`: the desktop portal already knows the app ID of
+  the parent process's D-Bus connection (e.g. when started from VS Code's
+  terminal).
+
+`birch/qt_messages.py` installs a Qt message handler that drops only
+messages containing these known fragments, and prints everything else. A
+logging-category rule isn't precise enough: the mouse-grab message shares
+the general `qt.qpa.wayland` category with useful warnings. `BIRCH_DEBUG=1`
+skips the filter.
 
 ## scripts/make_transparent_logo.py
 

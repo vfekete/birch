@@ -6,7 +6,13 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 
-from birch.settings import THEME_DARK, THEME_LIGHT
+from birch.settings import THEME_DARK, THEME_LIGHT, THEME_SYSTEM
+
+THEME_LABELS = {
+    THEME_SYSTEM: "Follow system",
+    THEME_LIGHT: "Light",
+    THEME_DARK: "Dark (night mode)",
+}
 
 Role = QPalette.ColorRole
 

@@ -6,23 +6,20 @@ import argparse
 import signal
 import sys
 
-from PySide6.QtCore import QLoggingCategory, QTimer
+from PySide6.QtCore import QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 from birch import APP_NAME, __version__
+from birch.qt_messages import install_message_filter
 from birch.resources import ICON_PATH
 from birch.settings import Settings
 from birch.splash_client import SplashClient
 from birch.ui.main_window import MainWindow
 
 
-# Harmless Qt Wayland focus noise (see docs/comments-details.md [5]); QT_LOGGING_RULES still overrides it.
-QUIET_LOGGING_RULES = "qt.qpa.wayland.textinput=false"
-
-
 def create_application(argv: list[str]) -> QApplication:
-    QLoggingCategory.setFilterRules(QUIET_LOGGING_RULES)
+    install_message_filter()
     application = QApplication.instance() or QApplication(argv)
     application.setOrganizationName("birch")
     application.setApplicationName("birch")

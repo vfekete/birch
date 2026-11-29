@@ -22,8 +22,8 @@ from PySide6.QtWidgets import (
 
 from birch import APP_AUTHOR, APP_NAME, __version__
 from birch.settings import THEME_DARK, THEME_LIGHT, THEME_SYSTEM, Settings
-from birch.ui.settings_dialog import THEME_LABELS, SettingsDialog
-from birch.ui.theme import apply_theme, is_dark
+from birch.ui.settings_dialog import SettingsDialog
+from birch.ui.theme import THEME_LABELS, apply_theme, is_dark
 
 SECTION_LIST_SIDE_PADDING = 10
 

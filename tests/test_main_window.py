@@ -60,16 +60,15 @@ def test_toggle_night_mode_flips_between_light_and_dark(qtbot, settings):
     assert settings.theme == THEME_LIGHT
 
 
-def test_settings_dialog_applies_font_and_theme(qtbot, settings):
+def test_settings_dialog_applies_font(qtbot, settings):
     window = make_window(qtbot, settings)
     dialog = SettingsDialog(settings, window)
     qtbot.addWidget(dialog)
     dialog.font_family_combo.setCurrentFont(QFont("Monospace"))
     dialog.font_size_spin.setValue(19)
-    dialog.theme_combo.setCurrentIndex(dialog.theme_combo.findData(THEME_DARK))
     dialog.accept()
     assert window.manuscript_editor.font().pointSize() == 19
-    assert window.theme_actions[THEME_DARK].isChecked()
+    assert not hasattr(dialog, "theme_combo")
 
 
 def test_about_mentions_author_and_version(qtbot, settings, monkeypatch):
