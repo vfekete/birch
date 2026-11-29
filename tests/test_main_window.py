@@ -1,9 +1,10 @@
 from PySide6.QtGui import QFont, QPalette
 from PySide6.QtWidgets import QApplication
 
+from birch.settings import THEME_DARK, THEME_LIGHT, THEME_SYSTEM
 from birch.ui.main_window import SECTIONS, MainWindow, PlaceholderView
 from birch.ui.settings_dialog import SettingsDialog
-from birch.ui.theme import NIGHT_COLORS
+from birch.ui.theme import LIGHT_COLORS, NIGHT_COLORS
 
 
 def make_window(qtbot, settings):
@@ -11,6 +12,10 @@ def make_window(qtbot, settings):
     qtbot.addWidget(window)
     window.show()
     return window
+
+
+def window_color():
+    return QApplication.instance().palette().color(QPalette.ColorRole.Window).name()
 
 
 def test_every_section_has_a_view(qtbot, settings):
@@ -23,26 +28,60 @@ def test_every_section_has_a_view(qtbot, settings):
     assert isinstance(window.section_stack.widget(1), PlaceholderView)
 
 
-def test_night_mode_toggle_changes_palette(qtbot, settings):
+def test_section_list_fits_longest_title(qtbot, settings):
     window = make_window(qtbot, settings)
-    window.night_mode_action.trigger()
-    assert settings.night_mode is True
-    window_color = QApplication.instance().palette().color(QPalette.ColorRole.Window)
-    assert window_color.name() == NIGHT_COLORS[QPalette.ColorRole.Window]
-    window.night_mode_action.trigger()
-    assert settings.night_mode is False
+    metrics = window.section_list.fontMetrics()
+    longest = max(metrics.horizontalAdvance(section.title) for section in SECTIONS)
+    assert window.section_list_width() >= longest + 20
+    assert window.splitter.sizes()[0] == window.section_list_width()
 
 
-def test_settings_dialog_applies_font(qtbot, settings):
+def test_theme_menu_switches_palette(qtbot, settings):
+    window = make_window(qtbot, settings)
+    assert window.theme_actions[THEME_SYSTEM].isChecked()
+
+    window.theme_actions[THEME_DARK].trigger()
+    assert settings.theme == THEME_DARK
+    assert window_color() == NIGHT_COLORS[QPalette.ColorRole.Window]
+
+    window.theme_actions[THEME_LIGHT].trigger()
+    assert window_color() == LIGHT_COLORS[QPalette.ColorRole.Window]
+
+    window.theme_actions[THEME_SYSTEM].trigger()
+    assert settings.theme == THEME_SYSTEM
+
+
+def test_toggle_night_mode_flips_between_light_and_dark(qtbot, settings):
+    window = make_window(qtbot, settings)
+    settings.theme = THEME_LIGHT
+    window.toggle_night_action.trigger()
+    assert settings.theme == THEME_DARK
+    window.toggle_night_action.trigger()
+    assert settings.theme == THEME_LIGHT
+
+
+def test_settings_dialog_applies_font_and_theme(qtbot, settings):
     window = make_window(qtbot, settings)
     dialog = SettingsDialog(settings, window)
     qtbot.addWidget(dialog)
     dialog.font_family_combo.setCurrentFont(QFont("Monospace"))
     dialog.font_size_spin.setValue(19)
-    dialog.night_mode_checkbox.setChecked(True)
+    dialog.theme_combo.setCurrentIndex(dialog.theme_combo.findData(THEME_DARK))
     dialog.accept()
     assert window.manuscript_editor.font().pointSize() == 19
-    assert window.night_mode_action.isChecked()
+    assert window.theme_actions[THEME_DARK].isChecked()
+
+
+def test_about_mentions_author_and_version(qtbot, settings, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    from birch import APP_AUTHOR, __version__
+
+    shown = {}
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: shown.setdefault("text", box.text()))
+    window = make_window(qtbot, settings)
+    window.show_about()
+    assert APP_AUTHOR in shown["text"] and __version__ in shown["text"] and "Claude" in shown["text"]
 
 
 def test_window_geometry_saved_on_close(qtbot, settings):

@@ -35,12 +35,12 @@
 
 // Geometry of the 400x400 artwork.
 #define TRUNK_BASE_X 200
-#define TRUNK_BASE_Y 262
-#define BOOK_TOP_Y 256
-#define GROW_MAX_RADIUS 310.0
+#define TRUNK_BASE_Y 270
+#define BOOK_TOP_Y 267
+#define GROW_MAX_RADIUS 370.0
 #define GROW_EDGE_WIDTH 28.0
 #define HORIZONTAL_STRETCH 2.0 // trunk grows up first, crown spreads sideways later
-#define NOISE_FLOOR 14         // darker pixels count as background
+#define FALLBACK_BACKGROUND 0x1e // grey level behind the logo when there is no alpha visual
 
 typedef enum {
     STATE_GROWING,
@@ -55,7 +55,8 @@ typedef struct {
     GC gc;
     XImage *image;
     uint32_t *packed;
-    uint8_t *alpha;      // per-pixel alpha derived from brightness
+    uint8_t *alpha;
+    uint8_t *premultiplied_rgb; // or blended onto FALLBACK_BACKGROUND without an alpha visual
     float *grow_distance; // per-pixel distance from trunk base (stretched)
     bool has_alpha_visual;
     int red_shift, green_shift, blue_shift;
@@ -157,11 +158,16 @@ static void precompute(Splash *splash)
     for (int y = 0; y < IMAGE_HEIGHT; y++) {
         for (int x = 0; x < IMAGE_WIDTH; x++) {
             int i = y * IMAGE_WIDTH + x;
-            const unsigned char *rgb = &splash_rgb[i * 3];
-            int brightest = rgb[0] > rgb[1] ? rgb[0] : rgb[1];
-            brightest = brightest > rgb[2] ? brightest : rgb[2];
-            int alpha = (brightest - NOISE_FLOOR) * 255 / (255 - NOISE_FLOOR);
-            splash->alpha[i] = (uint8_t)(alpha < 0 ? 0 : alpha);
+            const unsigned char *rgba = &splash_rgba[i * 4];
+            int alpha = rgba[3];
+            splash->alpha[i] = (uint8_t)alpha;
+            for (int channel = 0; channel < 3; channel++) {
+                int premultiplied = rgba[channel] * alpha / 255;
+                if (!splash->has_alpha_visual) {
+                    premultiplied += FALLBACK_BACKGROUND * (255 - alpha) / 255;
+                }
+                splash->premultiplied_rgb[i * 3 + channel] = (uint8_t)premultiplied;
+            }
 
             float dx = (float)(x - TRUNK_BASE_X) * HORIZONTAL_STRETCH;
             float dy = (float)(y - TRUNK_BASE_Y);
@@ -231,7 +237,7 @@ static void render(Splash *splash)
         }
         int scale = (int)(factor * 256.0f);
 
-        const unsigned char *rgb = &splash_rgb[i * 3];
+        const unsigned char *rgb = &splash->premultiplied_rgb[i * 3];
         int red = (rgb[0] * scale) >> 8;
         int green = (rgb[1] * scale) >> 8;
         int blue = (rgb[2] * scale) >> 8;
@@ -239,12 +245,7 @@ static void render(Splash *splash)
                          ((uint32_t)green << splash->green_shift) |
                          ((uint32_t)blue << splash->blue_shift);
         if (splash->has_alpha_visual) {
-            // Premultiplied ARGB: the RGB above is already colour * alpha against black.
-            int alpha = (splash->alpha[i] * scale) >> 8;
-            if (alpha < red) alpha = red;
-            if (alpha < green) alpha = green;
-            if (alpha < blue) alpha = blue;
-            pixel |= (uint32_t)alpha << 24;
+            pixel |= (uint32_t)((splash->alpha[i] * scale) >> 8) << 24; // premultiplied ARGB
         }
         splash->packed[i] = pixel;
     }
@@ -337,8 +338,9 @@ int main(void)
     size_t pixel_count = (size_t)IMAGE_WIDTH * IMAGE_HEIGHT;
     splash.packed = malloc(pixel_count * sizeof(uint32_t));
     splash.alpha = malloc(pixel_count);
+    splash.premultiplied_rgb = malloc(pixel_count * 3);
     splash.grow_distance = malloc(pixel_count * sizeof(float));
-    if (!splash.packed || !splash.alpha || !splash.grow_distance) {
+    if (!splash.packed || !splash.alpha || !splash.premultiplied_rgb || !splash.grow_distance) {
         fprintf(stderr, "birch-splash: out of memory\n");
         return 1;
     }
@@ -409,6 +411,7 @@ int main(void)
 
     splash.image->f.destroy_image(splash.image); // frees packed too
     free(splash.alpha);
+    free(splash.premultiplied_rgb);
     free(splash.grow_distance);
     XFreeGC(display, splash.gc);
     XDestroyWindow(display, splash.window);

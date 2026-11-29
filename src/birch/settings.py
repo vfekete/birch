@@ -8,7 +8,12 @@ from PySide6.QtGui import QFont
 DEFAULT_FONT_FAMILY = "Serif"
 DEFAULT_FONT_SIZE = 12
 
-KEY_NIGHT_MODE = "appearance/night_mode"
+THEME_SYSTEM = "system"
+THEME_LIGHT = "light"
+THEME_DARK = "dark"
+THEMES = (THEME_SYSTEM, THEME_LIGHT, THEME_DARK)
+
+KEY_THEME = "appearance/theme"
 KEY_FONT_FAMILY = "editor/font_family"
 KEY_FONT_SIZE = "editor/font_size"
 KEY_WINDOW_GEOMETRY = "window/geometry"
@@ -23,12 +28,15 @@ class Settings(QObject):
         self._store = store if store is not None else QSettings()
 
     @property
-    def night_mode(self) -> bool:
-        return self._store.value(KEY_NIGHT_MODE, False, type=bool)
+    def theme(self) -> str:
+        theme = self._store.value(KEY_THEME, THEME_SYSTEM, type=str)
+        return theme if theme in THEMES else THEME_SYSTEM
 
-    @night_mode.setter
-    def night_mode(self, enabled: bool) -> None:
-        self._set(KEY_NIGHT_MODE, bool(enabled))
+    @theme.setter
+    def theme(self, theme: str) -> None:
+        if theme not in THEMES:
+            raise ValueError(f"unknown theme: {theme}")
+        self._set(KEY_THEME, theme)
 
     @property
     def editor_font(self) -> QFont:

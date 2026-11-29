@@ -20,10 +20,10 @@ Xlib + Xinerama. The image is decoded to raw RGB at build time
 Animation: the book fades in, then the tree is revealed outward from the
 trunk base, with the horizontal distance stretched so the trunk grows up
 before the crown spreads sideways. A bright band marks the growing edge.
-While waiting for the app it "breathes" slightly. Alpha is derived from
-brightness: the artwork is neon on black, so the RGB values are already
-premultiplied against black, which is what an ARGB visual with a compositor
-expects. Without an ARGB visual the black background is simply shown.
+While waiting for the app it "breathes" slightly. The logo's alpha comes
+from `splash/logo.png` (see [6]). It's premultiplied once at start-up,
+because a 32-bit ARGB visual under a compositor expects premultiplied
+pixels. Without an ARGB visual, the logo is blended onto a dark grey square.
 
 It's X11 only. On Wayland it runs through XWayland. On systems without X11
 the app starts without a splash.
@@ -65,3 +65,37 @@ pyside6-deploy runs `python -m pip freeze` before building, even when Nuitka
 and patchelf are already installed, and a uv-managed venv has no `pip`.
 With `--no-install` it only checks that the packages exist (they come from
 the uv `build` dependency group) and doesn't call pip.
+
+## src/birch/application.py (continued)
+
+### [5] Why `qt.qpa.wayland.textinput` messages are muted
+
+On Wayland, moving through menus logs "QWaylandTextInputv3::disableSurface …
+Trying to disable … but 0x0 is focused". It's Qt's text-input (input method)
+support complaining that a popup menu surface lost focus before it was
+registered. It has no effect on the app. The category is disabled with
+`QLoggingCategory.setFilterRules`. A `QT_LOGGING_RULES` environment variable
+still takes precedence, so it can be turned back on for debugging, e.g.
+`QT_LOGGING_RULES="qt.qpa.wayland.textinput=true" ./run.sh`.
+
+## scripts/make_transparent_logo.py
+
+### [6] How the painted checkerboard is removed
+
+The logo in `assets/` is an opaque RGB image with a grey/white checkerboard
+painted in where the transparency should be (about 20 px squares, values
+around 254 and 233). The art has a black sticker-style outline, so:
+
+1. Pixels that are light (≥ 205) and neutral (channel spread ≤ 10) are
+   checker candidates.
+2. Candidates connected to the image border are background.
+3. Enclosed candidate pockets (gaps between branches) are background only if
+   they're large enough and contain plenty of both checker tones. The white
+   birch trunk is light too, but it isn't two-tone in that way, so it's kept.
+4. Neutral pixels within 2 px of the background are the anti-aliased black
+   outline mixed with the checker. They become black with alpha
+   `255 - lightness`, i.e. un-mixed as "black over white".
+
+This runs at 512 px (fast enough in pure Python), and the result is then
+scaled to each target size. If the source ever gets a real alpha channel,
+it's used as is and none of this runs.
