@@ -1,0 +1,28 @@
+[project]
+name = "birch"
+version = "0.1.0"
+description = "Story-writing editor: manuscript, characters, places, events and timelines in one file"
+requires-python = ">=3.12,<3.14"
+license = "MIT"
+dependencies = [
+    "pyside6>=6.8",
+]
+
+[dependency-groups]
+build = [
+    "nuitka>=2.7",
+    "patchelf>=0.17.2.4",
+]
+dev = [
+    "pytest>=8.0",
+    "pytest-qt>=4.4",
+]
+
+[tool.uv]
+package = false
+default-groups = ["dev"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+qt_api = "pyside6"

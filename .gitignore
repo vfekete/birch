@@ -1,0 +1,19 @@
+# Python / uv
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Generated
+src/birch/resources/icon.png
+splash/assets.h
+splash/birch-splash
+
+# Packaging
+dist/
+*.build/
+*.dist/
+*.onefile-build/
+src/deployment/
+src/pysidedeploy.spec
+src/*.bin
