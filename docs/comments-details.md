@@ -97,20 +97,33 @@ skips the filter.
 
 ### [6] How the painted checkerboard is removed
 
-The logo in `assets/` is an opaque RGB image with a grey/white checkerboard
-painted in where the transparency should be (about 20 px squares, values
-around 254 and 233). The art has a black sticker-style outline, so:
+The original logo was an opaque RGB image with a grey/white checkerboard
+painted in where the transparency should be. Since 2026-11-29,
+`assets/Neon Geometric Birch Tree Book.png` is the cleaned, really
+transparent version produced by this script at full resolution. For a file
+with real alpha, the script just scales it, and the steps below don't run.
+They stay in case a logo like that comes back.
+
+The art has a black sticker-style outline, so:
 
 1. Pixels that are light (≥ 205) and neutral (channel spread ≤ 10) are
    checker candidates.
 2. Candidates connected to the image border are background.
-3. Enclosed candidate pockets (gaps between branches) are background only if
-   they're large enough and contain plenty of both checker tones. The white
-   birch trunk is light too, but it isn't two-tone in that way, so it's kept.
-4. Neutral pixels within 2 px of the background are the anti-aliased black
-   outline mixed with the checker. They become black with alpha
-   `255 - lightness`, i.e. un-mixed as "black over white".
+3. Enclosed candidate pockets (gaps between branches) are background if
+   either:
+   - they're large and contain plenty of both checker tones, or
+   - their inner pixels follow the checker grid: square size and phase are
+     read from the top row (19.6 px here), and the light/dark value must
+     match the square at that position. Inside the gaps, the painted
+     squares are darker than at the border (dark about 213–225 instead of
+     about 233), hence the wide ranges. A pocket must hit some dark squares.
+     The white birch trunk is light everywhere, so it never matches dark
+     squares and is kept.
+   Only inner pixels are scored, because a small pocket's rim is blended
+   with the black outline.
+4. Neutral pixels within 2 px of the background (scaled with resolution) are
+   the anti-aliased black outline mixed with the checker. They become black
+   with alpha `255 - lightness`, i.e. un-mixed as "black over white".
 
-This runs at 512 px (fast enough in pure Python), and the result is then
-scaled to each target size. If the source ever gets a real alpha channel,
-it's used as is and none of this runs.
+By default it works at 512 px. It works at full resolution when a larger
+output is requested (about 2 s for 1254 px).

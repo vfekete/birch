@@ -11,6 +11,8 @@ Follows [semantic versioning](https://semver.org).
   are remembered.
 - The section list opens at the width of the longest title.
 - About dialog: version, author, and that it was co-authored with Claude.
+- `assets/` logo replaced with a really transparent version (painted
+  checkerboard removed).
 - Known-harmless Qt/Wayland console messages are filtered out
   (`BIRCH_DEBUG=1` shows everything).
 - Startup splash: the tree grows out of the book on a transparent
