@@ -37,6 +37,16 @@ class SettingsDialog(QDialog):
             self.delimiter_combo.addItem(label, style)
         self.delimiter_combo.setCurrentIndex(self.delimiter_combo.findData(settings.delimiter_style))
 
+        self.scrolling_combo = QComboBox()
+        self.scrolling_combo.addItem("Smooth", False)
+        self.scrolling_combo.addItem("Page by page (wheel and PgUp/PgDn)", True)
+        self.scrolling_combo.setCurrentIndex(self.scrolling_combo.findData(settings.scroll_by_page))
+        self.zoomed_out_combo = QComboBox()
+        self.zoomed_out_combo.addItem("Pages side by side", True)
+        self.zoomed_out_combo.addItem("One column of pages", False)
+        self.zoomed_out_combo.setCurrentIndex(self.zoomed_out_combo.findData(settings.pages_side_by_side))
+        self.zoomed_out_combo.setToolTip("Page view: what to show when several pages fit next to each other")
+
         self.autosave_checkbox = QCheckBox("Save the story automatically")
         self.autosave_checkbox.setChecked(settings.autosave_enabled)
         self.autosave_minutes_spin = QSpinBox()
@@ -50,6 +60,8 @@ class SettingsDialog(QDialog):
         form.addRow("Editor font:", self.font_family_combo)
         form.addRow("Font size:", self.font_size_spin)
         form.addRow("Chapter delimiter:", self.delimiter_combo)
+        form.addRow("Scrolling:", self.scrolling_combo)
+        form.addRow("Zoomed out:", self.zoomed_out_combo)
         form.addRow("Autosave:", self.autosave_checkbox)
         form.addRow("Every:", self.autosave_minutes_spin)
 
@@ -63,6 +75,8 @@ class SettingsDialog(QDialog):
 
     def accept(self) -> None:
         self._settings.delimiter_style = self.delimiter_combo.currentData()
+        self._settings.scroll_by_page = self.scrolling_combo.currentData()
+        self._settings.pages_side_by_side = self.zoomed_out_combo.currentData()
         self._settings.autosave_enabled = self.autosave_checkbox.isChecked()
         self._settings.autosave_minutes = self.autosave_minutes_spin.value()
         self._settings.editor_font = QFont(self.font_family_combo.currentFont().family(), self.font_size_spin.value())

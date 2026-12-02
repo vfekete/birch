@@ -181,3 +181,59 @@ So the export works on a copy of the document:
 - The ZIP is rewritten entry by entry with each entry's original
   `ZipInfo`, which keeps `mimetype` first and uncompressed, as ODF
   requires.
+
+## src/birch/ui/editor/pages.py, src/birch/ui/editor/manuscript_editor.py
+
+### [9] How page view works inside a plain QTextEdit
+
+`QTextDocument` can lay itself out in pages: with `setPageSize(w, h)` every
+page covers document y from `i * h` to `(i + 1) * h`, the root frame
+margin (`setDocumentMargin`) is applied at the top and bottom of *every*
+page, and no line crosses a page edge. The editor only has to draw the
+pages behind the text.
+
+Facts found by experiment (PySide6 6.12):
+
+- `QTextEdit` resets the page size to `(viewport width, -1)` on every
+  resize while it wraps at the widget width. In `FixedPixelWidth` mode it
+  leaves the page size alone, so page view uses that mode with the page
+  width, and sets the page size *after* the wrap mode.
+- The page is centred with `setViewportMargins`; the strips beside it
+  belong to the scroll area itself, not to the viewport, so they're painted
+  from an event filter on the editor's own paint event.
+- The gap between two pages is painted over the bottom margin of one page
+  and the top margin of the next. Pages look `gap` shorter than they are,
+  but no text ever sits there, and document coordinates stay simple.
+- A heading that doesn't fit at the bottom of a page moves to the next
+  page, but its top margin stays behind on the previous one. That's why
+  the chapter ornament (painted in that margin) is skipped for chapters
+  that begin on a new page.
+- `QTextDocument.clone()` copies the root frame margins but not the value
+  `setDocumentMargin()` compares against, so the export resets the root
+  frame format directly.
+
+## src/birch/ui/editor/page_grid.py
+
+### [10] Why the page grid forwards keys to a hidden editor
+
+`QTextEdit` can only show one column. Several pages side by side need a
+custom view, but writing a second text editor (cursor movement, input
+methods, undo grouping, clipboard, formats) would duplicate what Qt
+already does.
+
+So the grid only draws: it paints each page of the editor's own
+paginated document with `QAbstractTextDocumentLayout.draw`, translated to
+the page's place in the grid and clipped to the page. All editing still
+happens in the `ManuscriptEditor`, which stays in a `QStackedWidget`
+behind the grid:
+
+- key, shortcut-override and input-method events are sent to the editor;
+  it moves its cursor, edits the document and records undo as usual;
+- mouse positions are mapped to a page, then to a document point, then to
+  a position with `hitTest`, and set as the editor's cursor;
+- the grid repaints on `contentsChanged`, `cursorPositionChanged` and
+  `selectionChanged`, and draws the caret and selection itself.
+
+Things the grid doesn't do: drag and drop of selected text, and the input
+method popup is placed at the caret but composing text is drawn by the
+editor's rules (not shown until committed).

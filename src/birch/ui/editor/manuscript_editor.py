@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import re
 
-from PySide6.QtCore import QMimeData, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QMimeData, QObject, QRectF, QSizeF, Qt, Signal
 from PySide6.QtGui import (
     QFont,
     QKeyEvent,
     QPainter,
     QPaintEvent,
-    QPen,
+    QResizeEvent,
     QTextBlockFormat,
     QTextCharFormat,
     QTextCursor,
@@ -20,15 +20,18 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QTextEdit, QWidget
 
 from birch.ui.editor.chapters import CHAPTER_HEADING_LEVEL
-from birch.ui.editor.ornaments import DEFAULT_DELIMITER_STYLE, DELIMITER_TEXT, LINE, SCENE_BREAK_TEXT
+from birch.ui.editor.ornaments import DEFAULT_DELIMITER_STYLE, SCENE_BREAK_TEXT
+from birch.ui.editor.pages import PageGeometry, desk_color, page_geometry, paint_delimiters, paint_page
 
-ZOOM_MIN, ZOOM_MAX, ZOOM_STEP = 50, 300, 10
+ZOOM_MIN, ZOOM_MAX, ZOOM_STEP = 25, 300, 10
 CHAPTER_TOP_MARGIN = 72.0  # room for the delimiter ornament
 HEADING_TOP_MARGIN = {1: CHAPTER_TOP_MARGIN, 2: 24.0, 3: 16.0}
 HEADING_BOTTOM_MARGIN = 12.0
 HEADING_SIZE_ADJUSTMENT = {0: 0, 1: 3, 2: 2, 3: 1}  # relative to the base font, so zoom scales headings
 IMAGE_TAG = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
 DEFAULT_STYLE_SHEET = f"h1 {{ margin-top: {CHAPTER_TOP_MARGIN:.0f}px; }}"
+DRAFT_DOCUMENT_MARGIN = 4.0  # Qt's default
+WHEEL_STEP = 120  # angleDelta of one wheel notch
 
 
 class ManuscriptEditor(QTextEdit):
@@ -41,6 +44,10 @@ class ManuscriptEditor(QTextEdit):
         self._base_font = QFont(self.font())
         self._zoom_percent = 100
         self.delimiter_style = DEFAULT_DELIMITER_STYLE
+        self.page_geometry: PageGeometry | None = None  # None = draft view
+        self.scroll_by_page = False
+        self._wheel_notches = WheelNotches()
+        self.installEventFilter(self)  # paints the desk beside the page, see eventFilter
 
     # --- fonts and zoom ---------------------------------------------------
 
@@ -73,6 +80,68 @@ class ManuscriptEditor(QTextEdit):
         font.setPointSizeF(max(1.0, self._base_font.pointSizeF() * self._zoom_percent / 100))
         self.setFont(font)
         self.document().setDefaultFont(font)
+        if self.page_geometry is not None:
+            self._apply_layout(True)
+
+    # --- page view ---------------------------------------------------------
+
+    @property
+    def page_view(self) -> bool:
+        return self.page_geometry is not None
+
+    def set_page_view(self, enabled: bool) -> None:
+        if enabled != self.page_view:
+            self._apply_layout(enabled)
+
+    def _apply_layout(self, pages: bool) -> None:
+        document = self.document()
+        if pages:
+            geometry = page_geometry(self.logicalDpiY(), self._zoom_percent)
+            self.page_geometry = geometry
+            self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+            # QTextEdit keeps the document's page size only in fixed-width mode; set it last.
+            self.setLineWrapMode(QTextEdit.LineWrapMode.FixedPixelWidth)
+            self.setLineWrapColumnOrWidth(geometry.width)
+            document.setDocumentMargin(geometry.margin)
+            document.setPageSize(QSizeF(geometry.width, geometry.height))
+        else:
+            self.page_geometry = None
+            self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+            document.setDocumentMargin(DRAFT_DOCUMENT_MARGIN)
+            self.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
+        self._update_viewport_margins()
+        self.viewport().update()
+
+    def _update_viewport_margins(self) -> None:
+        """Centres the page; the strips beside it show the desk."""
+        side = 0
+        if self.page_geometry is not None:
+            available = self.width() - 2 * self.frameWidth() - self.verticalScrollBar().sizeHint().width()
+            side = max(0, (available - self.page_geometry.width) // 2)
+        self.setViewportMargins(side, 0, side, 0)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        self._update_viewport_margins()
+        super().resizeEvent(event)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if watched is self and event.type() == QEvent.Type.Paint and self.page_geometry is not None:
+            painter = QPainter(self)
+            painter.fillRect(self.rect(), desk_color(self.palette()))
+            painter.end()
+        return super().eventFilter(watched, event)
+
+    # --- scrolling ----------------------------------------------------------
+
+    def scroll_pages(self, steps: int) -> None:
+        """Page view: snaps to page tops. Draft view: one screenful (minus a line) per step."""
+        bar = self.verticalScrollBar()
+        if self.page_geometry is not None:
+            height = self.page_geometry.height
+            bar.setValue(int((round(bar.value() / height) + steps) * height))
+        else:
+            step = max(1, self.viewport().height() - self.fontMetrics().lineSpacing())
+            bar.setValue(bar.value() + steps * step)
 
     def wheelEvent(self, event: QWheelEvent) -> None:
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
@@ -80,6 +149,12 @@ class ManuscriptEditor(QTextEdit):
                 self.zoom_in()
             elif event.angleDelta().y() < 0:
                 self.zoom_out()
+            event.accept()
+            return
+        if self.scroll_by_page and event.angleDelta().y():
+            steps = self._wheel_notches.take(event.angleDelta().y())
+            if steps:
+                self.scroll_pages(steps)
             event.accept()
             return
         super().wheelEvent(event)
@@ -202,7 +277,20 @@ class ManuscriptEditor(QTextEdit):
             cursor.clearSelection()
             self.setTextCursor(cursor)
             return
+        if self.scroll_by_page and event.key() in (Qt.Key.Key_PageUp, Qt.Key.Key_PageDown):
+            self._jump_page(event)
+            return
         super().keyPressEvent(event)
+
+    def _jump_page(self, event: QKeyEvent) -> None:
+        """Scrolls one page and keeps the cursor at the same spot on the screen."""
+        point = self.cursorRect().center()
+        self.scroll_pages(1 if event.key() == Qt.Key.Key_PageDown else -1)
+        target = self.cursorForPosition(point).position()
+        cursor = self.textCursor()
+        keep = event.modifiers() & Qt.KeyboardModifier.ShiftModifier
+        cursor.setPosition(target, QTextCursor.MoveMode.KeepAnchor if keep else QTextCursor.MoveMode.MoveAnchor)
+        self.setTextCursor(cursor)
 
     # --- clipboard: no pictures ------------------------------------------
 
@@ -222,44 +310,43 @@ class ManuscriptEditor(QTextEdit):
     # --- chapter delimiters ----------------------------------------------
 
     def paintEvent(self, event: QPaintEvent) -> None:
+        offset_x = self.horizontalScrollBar().value()
+        offset_y = self.verticalScrollBar().value()
+        visible = QRectF(event.rect()).translated(offset_x, offset_y)  # in document coordinates
+        if self.page_geometry is not None:
+            self._paint_pages(event, visible, offset_x, offset_y)
         super().paintEvent(event)
-        if self.delimiter_style not in DELIMITER_TEXT and self.delimiter_style != LINE:
-            return
         painter = QPainter(self.viewport())
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        color = self.palette().color(self.palette().ColorRole.Text)
-        color.setAlphaF(0.55)
-        painter.setPen(QPen(color, 1.2))
-        layout = self.document().documentLayout()
-        offset_y = self.verticalScrollBar().value()
-        offset_x = self.horizontalScrollBar().value()
-        visible = event.rect()
-        block = self.cursorForPosition(visible.topLeft()).block()
-        if block.previous().isValid():
-            block = block.previous()  # its margin may reach into the visible area
-        while block.isValid():
-            rect = layout.blockBoundingRect(block).translated(-offset_x, -offset_y)
-            if rect.top() > visible.bottom():
-                break
-            if (block.blockFormat().headingLevel() == CHAPTER_HEADING_LEVEL and block.previous().isValid()
-                    and rect.bottom() >= visible.top()):
-                # The block rect starts below its top margin; the ornament sits in that margin.
-                margin = max(block.blockFormat().topMargin(), 24.0)
-                area = QRectF(rect.left(), rect.top() - margin, rect.width(), margin)
-                self._draw_delimiter(painter, area)
-            block = block.next()
+        painter.translate(-offset_x, -offset_y)
+        page_height = self.page_geometry.height if self.page_geometry else None
+        paint_delimiters(painter, self.document(), self.delimiter_style, visible,
+                         self.palette().color(self.palette().ColorRole.Text), self.font(), page_height)
         painter.end()
 
-    def _draw_delimiter(self, painter: QPainter, area: QRectF) -> None:
-        if self.delimiter_style == LINE:
-            middle = area.center().y()
-            half = area.width() * 0.15
-            painter.drawLine(QPointF(area.center().x() - half, middle), QPointF(area.center().x() + half, middle))
-            return
-        font = QFont(self.font())
-        font.setPointSizeF(min(self.font().pointSizeF(), area.height() * 0.3))
-        painter.setFont(font)
-        painter.drawText(area, Qt.AlignmentFlag.AlignCenter, DELIMITER_TEXT[self.delimiter_style])
+    def _paint_pages(self, event: QPaintEvent, visible: QRectF, offset_x: int, offset_y: int) -> None:
+        geometry = self.page_geometry
+        painter = QPainter(self.viewport())
+        painter.fillRect(event.rect(), desk_color(self.palette()))
+        painter.translate(-offset_x, -offset_y)
+        for index in range(geometry.page_at(visible.top()), geometry.page_at(visible.bottom()) + 1):
+            paint_page(painter, geometry.visible_page_rect(index), index + 1, self.palette(), self.font(),
+                       geometry.margin)
+        painter.end()
+
+
+class WheelNotches:
+    """Turns wheel deltas into whole page steps; touchpad deltas add up until they make a notch."""
+
+    def __init__(self) -> None:
+        self._rest = 0
+
+    def take(self, delta: int) -> int:
+        """Steps to scroll: positive = down the document."""
+        self._rest += delta
+        notches = int(self._rest / WHEEL_STEP)
+        self._rest -= notches * WHEEL_STEP
+        return -notches
 
 
 def heading_char_format(level: int) -> QTextCharFormat:

@@ -21,6 +21,9 @@ KEY_THEME = "appearance/theme"
 KEY_FONT_FAMILY = "editor/font_family"
 KEY_FONT_SIZE = "editor/font_size"
 KEY_DELIMITER_STYLE = "editor/chapter_delimiter"
+KEY_PAGE_VIEW = "editor/page_view"
+KEY_SCROLL_BY_PAGE = "editor/scroll_by_page"
+KEY_PAGES_SIDE_BY_SIDE = "editor/pages_side_by_side"
 KEY_AUTOSAVE_ENABLED = "files/autosave_enabled"
 KEY_AUTOSAVE_MINUTES = "files/autosave_minutes"
 KEY_RECENT_FILES = "files/recent"
@@ -70,6 +73,33 @@ class Settings(QObject):
         if style not in DELIMITER_STYLES:
             raise ValueError(f"unknown delimiter style: {style}")
         self._set(KEY_DELIMITER_STYLE, style)
+
+    @property
+    def page_view(self) -> bool:
+        """Pages with margins instead of one endless draft column."""
+        return self._store.value(KEY_PAGE_VIEW, False, type=bool)
+
+    @page_view.setter
+    def page_view(self, enabled: bool) -> None:
+        self._set(KEY_PAGE_VIEW, bool(enabled))
+
+    @property
+    def scroll_by_page(self) -> bool:
+        """Wheel and PgUp/PgDn jump a whole page instead of scrolling smoothly."""
+        return self._store.value(KEY_SCROLL_BY_PAGE, False, type=bool)
+
+    @scroll_by_page.setter
+    def scroll_by_page(self, enabled: bool) -> None:
+        self._set(KEY_SCROLL_BY_PAGE, bool(enabled))
+
+    @property
+    def pages_side_by_side(self) -> bool:
+        """In page view, zoomed out so far that several pages fit: show them side by side."""
+        return self._store.value(KEY_PAGES_SIDE_BY_SIDE, True, type=bool)
+
+    @pages_side_by_side.setter
+    def pages_side_by_side(self, enabled: bool) -> None:
+        self._set(KEY_PAGES_SIDE_BY_SIDE, bool(enabled))
 
     @property
     def autosave_enabled(self) -> bool:

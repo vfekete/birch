@@ -70,7 +70,7 @@ def test_zoom_limits_and_signal(editor, qtbot):
     editor.set_zoom(1000)
     assert editor.zoom_percent == 300
     editor.set_zoom(1)
-    assert editor.zoom_percent == 50
+    assert editor.zoom_percent == 25
     editor.reset_zoom()
     assert editor.font().pointSizeF() == pytest.approx(12)
 

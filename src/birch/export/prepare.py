@@ -5,12 +5,12 @@ The copy differs from what the editor shows in these ways:
 - headings have explicit point sizes instead of Qt's relative size adjustment,
   which the ODF writer ignores (docs/comments-details.md [8]),
 - scene breaks get some space above and below,
-- the editor's zoom is gone: the base font is the one from Settings.
+- the editor's zoom and page view are gone: the base font is the one from Settings.
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSizeF, Qt
 from PySide6.QtGui import QFont, QTextBlock, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextDocument, QTextFormat
 
 from birch.ui.editor.chapters import is_chapter_heading
@@ -34,6 +34,12 @@ def delimiter_text(style: str) -> str:
 def export_document(source: QTextDocument, font: QFont, delimiter_style: str) -> QTextDocument:
     document = source.clone()
     document.setUndoRedoEnabled(False)
+    document.setPageSize(QSizeF())  # drop the editor's page view: each writer lays out pages itself
+    # setDocumentMargin() would be a no-op here: clone() copies the root frame margins but not the
+    # value setDocumentMargin() compares against.
+    root_format = document.rootFrame().frameFormat()
+    root_format.setMargin(QTextDocument().documentMargin())
+    document.rootFrame().setFrameFormat(root_format)
     document.setDefaultFont(font)
     _resolve_heading_sizes(document, font)
     _space_scene_breaks(document)

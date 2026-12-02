@@ -185,8 +185,9 @@ class MainWindow(QMainWindow):
             format_menu.addSeparator() if key is None else format_menu.addAction(actions[key])
 
         view_menu = self.menuBar().addMenu("&View")
-        for key in ("zoom_in", "zoom_out", "zoom_reset"):
-            view_menu.addAction(actions[key])
+        for key in ("zoom_in", "zoom_out", "zoom_reset", None, "page_view"):
+            view_menu.addSeparator() if key is None else view_menu.addAction(actions[key])
+        self.chapters_view.page_view_toggled.connect(self._set_page_view)
         view_menu.addSeparator()
         theme_menu = view_menu.addMenu("&Theme")
         self.theme_actions: dict[str, QAction] = {}
@@ -410,10 +411,15 @@ class MainWindow(QMainWindow):
         self.theme_actions[theme].setChecked(True)
         self.manuscript_editor.set_base_font(self.settings.editor_font)
         self.chapters_view.set_delimiter_style(self.settings.delimiter_style)
+        self.chapters_view.set_page_options(
+            self.settings.page_view, self.settings.scroll_by_page, self.settings.pages_side_by_side)
         if self.settings.autosave_enabled:
             self.autosave_timer.start(self.settings.autosave_minutes * 60 * 1000)
         else:
             self.autosave_timer.stop()
+
+    def _set_page_view(self, enabled: bool) -> None:
+        self.settings.page_view = enabled
 
     def _set_theme(self, theme: str) -> None:
         self.settings.theme = theme

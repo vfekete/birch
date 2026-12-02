@@ -2,6 +2,24 @@
 
 Follows [semantic versioning](https://semver.org).
 
+## 0.5.0 — Page layout
+- Page view (View → Page view, toolbar "Page view", Ctrl+Shift+P): the
+  manuscript on A4 pages (Letter in US locales) with 25 mm margins, gaps
+  between pages and page numbers. The draft view (one endless column) is
+  still the default. Remembered between sessions.
+- Zoomed out in page view, as many pages as fit are shown side by side;
+  zooming back in returns to one column. You can keep writing there:
+  click to place the cursor, Shift+click or drag to select, double-click
+  selects a word, typing, shortcuts and undo work as usual. Settings →
+  Zoomed out can turn this off ("One column of pages").
+- Settings → Scrolling: smooth (default) or page by page. Page by page
+  makes one wheel notch or PgUp/PgDn jump to the next page (a row of pages
+  when side by side; a screenful in the draft view), with the cursor
+  keeping its place on the screen.
+- A chapter that starts on a new page gets no delimiter ornament above it.
+- Zoom now goes down to 25 %.
+- The minimap is hidden while pages are shown side by side.
+
 ## 0.4.0 — Export
 - File → Export: PDF, OpenDocument text (`.odt`), Word document (`.docx`)
   and Markdown. Only the manuscript is exported; the story file itself is

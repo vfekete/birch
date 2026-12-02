@@ -1,16 +1,17 @@
-"""The Chapters section: toolbar, chapter list + search on the left, editor, minimap."""
+"""The Chapters section: toolbar, chapter list + search on the left, editor (or page grid), minimap."""
 
 from __future__ import annotations
 
 import re
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QKeySequence, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
     QHBoxLayout,
     QSplitter,
+    QStackedWidget,
     QToolBar,
     QVBoxLayout,
     QWidget,
@@ -20,6 +21,7 @@ from birch.ui.editor import chapters
 from birch.ui.editor.chapter_panel import ChapterPanel
 from birch.ui.editor.manuscript_editor import ManuscriptEditor
 from birch.ui.editor.minimap import Minimap
+from birch.ui.editor.page_grid import PageGrid
 from birch.ui.editor.ornaments import DEFAULT_DELIMITER_STYLE
 from birch.ui.editor.search_panel import SearchPanel
 
@@ -34,6 +36,7 @@ def count_words(text: str) -> int:
 
 class ChaptersView(QWidget):
     word_count_changed = Signal(int)
+    page_view_toggled = Signal(bool)  # the window stores it in Settings
     message = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -45,6 +48,13 @@ class ChaptersView(QWidget):
         self.search_panel = SearchPanel(self.document)
         self.search_panel.hide()
         self.minimap = Minimap(self.editor)
+        self.grid = PageGrid(self.editor)
+        self.grid.zoom_requested.connect(lambda step: self.editor.zoom_in() if step > 0 else self.editor.zoom_out())
+        self.pages_side_by_side = True
+        self.text_stack = QStackedWidget()  # the editor, or the page grid when zoomed out
+        self.text_stack.addWidget(self.editor)
+        self.text_stack.addWidget(self.grid)
+        self.text_stack.installEventFilter(self)
 
         self.actions: dict[str, QAction] = {}
         self._create_actions()
@@ -59,7 +69,7 @@ class ChaptersView(QWidget):
         editor_layout = QHBoxLayout(editor_area)
         editor_layout.setContentsMargins(0, 0, 0, 0)
         editor_layout.setSpacing(2)
-        editor_layout.addWidget(self.editor)
+        editor_layout.addWidget(self.text_stack)
         editor_layout.addWidget(self.minimap)
 
         self.splitter = QSplitter()
@@ -96,7 +106,8 @@ class ChaptersView(QWidget):
         panel.paste_requested.connect(self.paste_chapters)
         panel.new_chapter_requested.connect(self.new_chapter)
         self.search_panel.hit_activated.connect(self.select_range)
-        self.search_panel.closed.connect(self.editor.setFocus)
+        self.search_panel.closed.connect(self.focus_text)
+        self.editor.zoom_changed.connect(self._update_surface)
         self.refresh_chapters()
 
     # --- actions ----------------------------------------------------------
@@ -139,6 +150,9 @@ class ChaptersView(QWidget):
         self._action("zoom_in", "Zoom &in", editor.zoom_in, keys.ZoomIn)
         self._action("zoom_out", "Zoom &out", editor.zoom_out, keys.ZoomOut)
         self._action("zoom_reset", "&Reset zoom", editor.reset_zoom, "Ctrl+0")
+        self._action("page_view", "&Page view", lambda checked: self.page_view_toggled.emit(checked),
+                     "Ctrl+Shift+P", checkable=True,
+                     tooltip="Show pages with margins (Ctrl+Shift+P); zoom out to see several side by side")
 
     def _create_toolbar(self) -> QToolBar:
         toolbar = QToolBar()
@@ -166,6 +180,7 @@ class ChaptersView(QWidget):
         toolbar.addAction(self.actions["zoom_out"])
         toolbar.addAction(self.actions["zoom_reset"])
         toolbar.addAction(self.actions["zoom_in"])
+        toolbar.addAction(self.actions["page_view"])
         self.editor.zoom_changed.connect(
             lambda percent: self.actions["zoom_reset"].setText(f"{percent} %"))
         self.actions["zoom_reset"].setText("100 %")
@@ -185,22 +200,99 @@ class ChaptersView(QWidget):
         self.delimiter_style = style
         self.editor.delimiter_style = style
         self.editor.viewport().update()
+        self.grid.viewport().update()
+
+    def set_page_options(self, page_view: bool, scroll_by_page: bool, side_by_side: bool) -> None:
+        self.editor.scroll_by_page = scroll_by_page
+        self.actions["page_view"].setChecked(page_view)
+        if page_view == self.editor.page_view and side_by_side == self.pages_side_by_side:
+            return
+        top = self.first_visible_position()
+        self.pages_side_by_side = side_by_side
+        self.editor.set_page_view(page_view)
+        self._update_surface()
+        self.scroll_to_position(top)
+
+    # --- editor or page grid ----------------------------------------------
+
+    @property
+    def grid_shown(self) -> bool:
+        return self.text_stack.currentWidget() is self.grid
+
+    def wants_grid(self) -> bool:
+        geometry = self.editor.page_geometry
+        if geometry is None or not self.pages_side_by_side:
+            return False
+        width = self.text_stack.width() - self.grid.verticalScrollBar().sizeHint().width()
+        return PageGrid.columns_for(width, geometry) >= 2
+
+    def _update_surface(self) -> None:
+        """Shows the grid when several pages fit side by side, else the editor; keeps the place."""
+        grid = self.wants_grid()
+        if grid == self.grid_shown:
+            if grid:
+                self.grid.update_scroll_range()
+                self.grid.viewport().update()
+            return
+        top = self.first_visible_position()
+        had_focus = self.text_stack.currentWidget().hasFocus()
+        self.text_stack.setCurrentWidget(self.grid if grid else self.editor)
+        self.minimap.setVisible(not grid)
+        self.grid.update_scroll_range()
+        self.scroll_to_position(top)
+        if had_focus:
+            self.focus_text()
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if watched is self.text_stack and event.type() == QEvent.Type.Resize:
+            QTimer.singleShot(0, self._update_surface)  # after the stack has its new size
+        return super().eventFilter(watched, event)
+
+    def focus_text(self) -> None:
+        self.text_stack.currentWidget().setFocus()
+
+    def first_visible_position(self) -> int:
+        """Document position at the top of whatever shows the text."""
+        geometry = self.editor.page_geometry
+        if self.grid_shown and geometry is not None:
+            y = geometry.page_top(self.grid.first_visible_page())
+        else:
+            y = self.editor.verticalScrollBar().value()
+        position = self.document.documentLayout().hitTest(
+            QPointF(1, y + 1), Qt.HitTestAccuracy.FuzzyHit)
+        return max(0, position)
+
+    def scroll_to_position(self, position: int) -> None:
+        """Puts the block holding position at the top (its page's top in page view)."""
+        cursor = QTextCursor(self.document)
+        cursor.setPosition(min(max(position, 0), self.document.characterCount() - 1))
+        block = cursor.block()
+        block_top = self.document.documentLayout().blockBoundingRect(block).top()
+        geometry = self.editor.page_geometry
+        if geometry is not None:
+            top = geometry.page_top(geometry.page_at(block_top))
+        else:
+            top = block_top - block.blockFormat().topMargin()
+        if self.grid_shown:
+            self.grid.scroll_to_position(cursor.position())
+        else:
+            self.editor.verticalScrollBar().setValue(int(top))
 
     # --- paragraph and chapter editing -----------------------------------
 
     def set_paragraph_level(self, level: int) -> None:
         self.editor.set_paragraph_level(level)
         self._update_format_state()
-        self.editor.setFocus()
+        self.focus_text()
 
     def new_chapter(self) -> None:
         count = len(chapters.find_chapters(self.document))
         self.editor.insert_chapter(f"Chapter {count + 1}")
-        self.editor.setFocus()
+        self.focus_text()
 
     def insert_scene_break(self) -> None:
         self.editor.insert_scene_break(self.delimiter_style)
-        self.editor.setFocus()
+        self.focus_text()
 
     def refresh_chapters(self) -> None:
         found = chapters.find_chapters(self.document)
@@ -219,9 +311,12 @@ class ChaptersView(QWidget):
         self.editor.setTextCursor(cursor)
         block = cursor.block()
         block_top = self.document.documentLayout().blockBoundingRect(block).top()
-        self.editor.verticalScrollBar().setValue(int(block_top - block.blockFormat().topMargin()))
+        if self.grid_shown:
+            self.grid.scroll_to_position(found[index].start)
+        else:
+            self.editor.verticalScrollBar().setValue(int(block_top - block.blockFormat().topMargin()))
         self.chapter_panel.list.setCurrentRow(index)
-        self.editor.setFocus()
+        self.focus_text()
 
     def _after_chapter_change(self, select: int, text: str) -> None:
         self.refresh_chapters()
@@ -271,4 +366,7 @@ class ChaptersView(QWidget):
         cursor.setPosition(start)
         cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
         self.editor.setTextCursor(cursor)
-        self.editor.ensureCursorVisible()
+        if self.grid_shown:
+            self.grid.ensure_cursor_visible()
+        else:
+            self.editor.ensureCursorVisible()
