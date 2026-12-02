@@ -57,6 +57,8 @@ class ManuscriptEditor(QTextEdit):
         self.delimiter_style = DEFAULT_DELIMITER_STYLE
         self.scroll_by_page = False
         self._wheel_notches = WheelNotches()
+        self.cursorPositionChanged.connect(self.match_typing_format_to_paragraph)
+        self.document().contentsChanged.connect(self.match_typing_format_to_paragraph)
         self.before_long_jump = None  # set by the Chapters view; returns True if it takes the key
         self.spelling = None  # set by the Chapters view
         self.context_menu_hook = None  # (document position, global position), set by the Chapters view
@@ -194,6 +196,28 @@ class ManuscriptEditor(QTextEdit):
         self.mergeCurrentCharFormat(char_format)
 
     # --- paragraph styles -------------------------------------------------
+
+    def match_typing_format_to_paragraph(self) -> None:
+        """In an empty paragraph, type in that paragraph's style.
+
+        Deleting text that starts in a heading (e.g. Select all, Delete) leaves a normal paragraph
+        but keeps the heading's character format for typing: the toolbar said "Normal text" while
+        new text came out large and bold. Only the heading size is compared, so a format chosen on
+        purpose in an empty normal paragraph (Ctrl+B, then typing) stays."""
+        cursor = self.textCursor()
+        if cursor.hasSelection() or cursor.block().length() > 1:
+            return
+        level = cursor.blockFormat().headingLevel()
+        wanted = heading_char_format(level)
+        current = self.currentCharFormat()
+        adjustment = QTextFormat.Property.FontSizeAdjustment
+        if current.intProperty(adjustment) == wanted.intProperty(adjustment):
+            return
+        fixed = QTextCharFormat(current)
+        fixed.setProperty(adjustment, wanted.intProperty(adjustment))
+        fixed.setFontWeight(wanted.fontWeight())
+        fixed.clearProperty(QTextFormat.Property.FontPointSize)
+        self.setCurrentCharFormat(fixed)
 
     def paragraph_level(self) -> int:
         return self.textCursor().blockFormat().headingLevel()

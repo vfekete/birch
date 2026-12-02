@@ -28,6 +28,9 @@ Follows [semantic versioning](https://semver.org).
   bytes (MyMemory's limit). The free MyMemory limit is about 5,000
   characters a day; Birch says when it's used up.
 - Status bar: the spelling language; "1 page" / "1 word" in singular.
+- After deleting text that started in a chapter heading (e.g. Select all,
+  Delete), new text is typed in the paragraph's own style again instead of
+  large and bold.
 - Opening a long story pauses the window less (at most about 0.2 s with
   3.6 million words, also in page view).
 - New dependency: `spylls`.

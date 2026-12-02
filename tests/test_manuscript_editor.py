@@ -1,6 +1,6 @@
 import pytest
-from PySide6.QtCore import QMimeData
-from PySide6.QtGui import QFont, QTextCursor
+from PySide6.QtCore import QMimeData, Qt
+from PySide6.QtGui import QFont, QTextCharFormat, QTextCursor, QTextFormat
 
 from birch.ui.editor.chapters import find_chapters
 from birch.ui.editor.manuscript_editor import CHAPTER_TOP_MARGIN, ManuscriptEditor
@@ -122,3 +122,54 @@ def test_delimiters_paint_without_errors(editor, qtbot):
     for style in ("diamonds", "line", "asterism", "stars", "none"):
         editor.delimiter_style = style
         editor.viewport().repaint()
+
+
+def type_keys(qtbot, editor, text):
+    editor.setFocus()
+    qtbot.keyClicks(editor, text)
+
+
+def first_fragment_format(editor):
+    return next(iter(editor.document().begin())).fragment().charFormat()
+
+
+def test_select_all_delete_types_in_the_paragraph_style(editor, qtbot):
+    """Deleting from a heading on keeps a normal paragraph but used to type large and bold."""
+    editor.setHtml("<h1>Chapter</h1><p>Some text.</p>")
+    editor.normalize_headings()
+    editor.setFocus()
+    qtbot.keyClick(editor, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+    qtbot.keyClick(editor, Qt.Key.Key_Delete)
+    assert editor.paragraph_level() == 0
+    type_keys(qtbot, editor, "Hello")
+    char_format = first_fragment_format(editor)
+    assert char_format.fontWeight() <= QFont.Weight.Normal
+    assert char_format.intProperty(QTextFormat.Property.FontSizeAdjustment) == 0
+
+
+def test_correcting_the_typing_format_is_not_an_edit(editor):
+    editor.setPlainText("")
+    editor.document().setModified(False)
+    editor.document().clearUndoRedoStacks()
+    wrong = QTextCharFormat()
+    wrong.setProperty(QTextFormat.Property.FontSizeAdjustment, 3)
+    wrong.setFontWeight(QFont.Weight.Bold)
+    editor.setCurrentCharFormat(wrong)
+    editor.match_typing_format_to_paragraph()
+    assert editor.currentCharFormat().intProperty(QTextFormat.Property.FontSizeAdjustment) == 0
+    assert not editor.document().isModified() and not editor.document().isUndoAvailable()
+
+
+def test_bold_chosen_in_an_empty_line_stays(editor, qtbot):
+    editor.setPlainText("")
+    editor.toggle_bold()
+    type_keys(qtbot, editor, "Loud")
+    assert first_fragment_format(editor).fontWeight() > QFont.Weight.Normal
+
+
+def test_empty_heading_keeps_its_style(editor, qtbot):
+    editor.setPlainText("")
+    editor.set_paragraph_level(1)
+    editor.match_typing_format_to_paragraph()
+    type_keys(qtbot, editor, "Title")
+    assert first_fragment_format(editor).intProperty(QTextFormat.Property.FontSizeAdjustment) == 3
