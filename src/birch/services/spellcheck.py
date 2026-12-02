@@ -137,15 +137,24 @@ class SpellChecker:
         return spans
 
     def suggestions(self, word: str, limit: int = 8) -> list[str]:
-        """Slow for some languages (over a second); call it off the UI thread."""
-        found = []
+        """All at once; slow for some languages (seconds). The editor streams them instead."""
+        return list(self.iter_suggestions(word, limit))
+
+    def iter_suggestions(self, word: str, limit: int = 8, stop: threading.Event | None = None,
+                         seconds: float = 10.0):
+        """Suggestions one by one as spylls finds them (the best ones usually come first, within a
+        second, while the rest can take several). Ends at limit, when stop is set, or after seconds."""
+        found: list[str] = []
+        deadline = time.perf_counter() + seconds
         with fast_thread_switching():
             for suggestion in self._dictionary.suggest(word.replace("’", "'")):
+                if stop is not None and stop.is_set():
+                    return
                 if suggestion not in found:
                     found.append(suggestion)
-                if len(found) >= limit:
-                    break
-        return found
+                    yield suggestion
+                if len(found) >= limit or time.perf_counter() > deadline:
+                    return
 
     def forget(self, words: Iterable[str]) -> None:
         for word in words:

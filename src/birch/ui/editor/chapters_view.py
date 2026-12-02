@@ -652,30 +652,29 @@ class ChaptersView(QWidget):
             menu.insertAction(first, ignore)
             menu.insertSeparator(first)
 
-            def show(suggestions) -> None:
-                if waiting.parent() is None or not menu.isVisible():
-                    return
-                if suggestions is None:
-                    waiting.setText("No suggestions in time")
-                    return
-                if not suggestions:
-                    waiting.setText("No suggestions")
-                    return
-                for suggestion in suggestions:
-                    action = QAction(suggestion, menu)
-                    font = action.font()
-                    font.setBold(True)
-                    action.setFont(font)
-                    action.triggered.connect(lambda _c=False, word=suggestion: self.replace_range(
-                        misspelling.start, misspelling.length, word))
-                    menu.insertAction(waiting, action)
-                menu.removeAction(waiting)
+            def add_suggestion(word: str) -> None:
+                action = QAction(word, menu)
+                font = action.font()
+                font.setBold(True)
+                action.setFont(font)
+                action.triggered.connect(lambda _c=False: self.replace_range(
+                    misspelling.start, misspelling.length, word))
+                menu.insertAction(waiting, action)
+                waiting.setText("Looking for more…")
 
-            self.spelling.suggest(misspelling.word, show)
+            def done(found_any: bool) -> None:
+                if found_any:
+                    menu.removeAction(waiting)
+                else:
+                    waiting.setText("No suggestions")
+
+            stop_suggestions = self.spelling.suggest(misspelling.word, add_suggestion, done)
         if self.editor.textCursor().hasSelection():
             menu.addSeparator()
             menu.addAction(self.actions["translate"])
         self.exec_menu(menu, global_position)
+        if misspelling is not None:
+            stop_suggestions()  # answers still on their way must not touch the closed menu
         menu.deleteLater()
 
     def exec_menu(self, menu: QMenu, global_position) -> None:

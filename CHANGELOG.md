@@ -10,9 +10,11 @@ Follows [semantic versioning](https://semver.org).
 - A missing dictionary is downloaded on request (asks first, a few MB,
   from the LibreOffice dictionary collection) into Birch's own data
   folder, with progress and Cancel.
-- Right-click a marked word: suggestions (they appear in the menu as soon
-  as they are found), "Add to the dictionary" (your personal word list,
-  kept for all languages) and "Ignore" (until Birch closes).
+- Right-click a marked word: suggestions, each shown in the menu the
+  moment it's found (the right one usually comes first, within a second,
+  also in Slovak; finding all can take a few seconds), "Add to the
+  dictionary" (your personal word list, kept for all languages) and
+  "Ignore" (until Birch closes). Closing the menu stops the search.
 - Words in e-mail and web addresses aren't marked; curly apostrophes are
   understood.
 - Only the paragraphs on screen are checked, a little at a time, so long

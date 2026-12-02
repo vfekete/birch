@@ -22,7 +22,7 @@ from birch.services.dictionaries import language
 from birch.services.spellcheck import PersonalDictionary, SpanCache, SpellChecker
 from birch.ui.tasks import Steps, Task
 
-SUGGESTION_TIMEOUT_MS = 4000
+SUGGESTION_SECONDS = 10.0  # stop looking after this; the best suggestions come within a second
 UNDERLINE_COLOR = QColor("#e0303c")
 PERSONAL_DICTIONARY = "personal-dictionary.txt"
 
@@ -46,7 +46,8 @@ class Spelling(QObject):
     changed = Signal()  # new results: repaint
     status_changed = Signal(str)  # for the status bar
     _loaded = Signal(object, object)  # (code, SpellChecker or error text), from the loading thread
-    _suggested = Signal(int, object)  # (request number, suggestions), from a suggestion thread
+    _suggested = Signal(int, str)  # (request number, one suggestion), from a suggestion thread
+    _suggestions_done = Signal(int, bool)  # (request number, found any), from a suggestion thread
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -57,10 +58,11 @@ class Spelling(QObject):
         self._cache = SpanCache()
         self._queue: dict[str, None] = {}  # paragraph texts waiting, in order
         self._task: Task | None = None
-        self._suggestion_callbacks: dict[int, Callable[[list[str] | None], None]] = {}
+        self._suggestion_requests: dict[int, tuple[Callable[[str], None], Callable[[bool], None]]] = {}
         self._suggestion_number = 0
         self._loaded.connect(self._finish_loading)
-        self._suggested.connect(self._deliver_suggestions)
+        self._suggested.connect(self._deliver_suggestion)
+        self._suggestions_done.connect(self._finish_suggestions)
 
     # --- language ----------------------------------------------------------------
 
@@ -175,30 +177,45 @@ class Spelling(QObject):
         self._cache.clear()
         self.changed.emit()
 
-    def suggest(self, word: str, callback: Callable[[list[str] | None], None]) -> None:
-        """callback(suggestions) on the UI thread, or callback(None) after a few seconds without an answer."""
+    def suggest(self, word: str, on_suggestion: Callable[[str], None], on_done: Callable[[bool], None]) -> Callable[[], None]:
+        """Finds suggestions in a thread. on_suggestion(word) for each as soon as it is found,
+        on_done(found_any) at the end, both on the UI thread. Returns a function that stops the search
+        and drops anything still on its way (call it when the menu closes)."""
         checker = self.checker
         if checker is None:
-            callback([])
-            return
+            on_done(False)
+            return lambda: None
         self._suggestion_number += 1
         number = self._suggestion_number
-        self._suggestion_callbacks[number] = callback
+        stop = threading.Event()
+        self._suggestion_requests[number] = (on_suggestion, on_done)
 
         def find() -> None:
+            found_any = False
             try:
-                found = checker.suggestions(word)
-            except Exception:
-                found = []
-            emit_if_alive(self._suggested, number, found)
+                for suggestion in checker.iter_suggestions(word, stop=stop, seconds=SUGGESTION_SECONDS):
+                    found_any = True
+                    emit_if_alive(self._suggested, number, suggestion)
+            except Exception:  # spylls has edge cases; an empty list is better than a crash
+                pass
+            emit_if_alive(self._suggestions_done, number, found_any)
+
+        def cancel() -> None:
+            stop.set()
+            self._suggestion_requests.pop(number, None)
 
         threading.Thread(target=find, name="suggestions", daemon=True).start()
-        QTimer.singleShot(SUGGESTION_TIMEOUT_MS, lambda: self._deliver_suggestions(number, None))
+        return cancel
 
-    def _deliver_suggestions(self, number: int, found) -> None:
-        callback = self._suggestion_callbacks.pop(number, None)
-        if callback is not None:
-            callback(found)
+    def _deliver_suggestion(self, number: int, suggestion: str) -> None:
+        request = self._suggestion_requests.get(number)
+        if request is not None:
+            request[0](suggestion)
+
+    def _finish_suggestions(self, number: int, found_any: bool) -> None:
+        request = self._suggestion_requests.pop(number, None)
+        if request is not None:
+            request[1](found_any)
 
 
 # --- painting ------------------------------------------------------------------------

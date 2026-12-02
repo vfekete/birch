@@ -136,13 +136,25 @@ def test_add_and_ignore_clear_the_underline(view, qtbot):
         assert view.spelling.misspelling_at(view.document, position) is None
 
 
-def test_suggestions_time_out(view, qtbot, monkeypatch):
-    monkeypatch.setattr(spelling_module, "SUGGESTION_TIMEOUT_MS", 100)
-    monkeypatch.setattr(view.spelling.checker, "suggestions", lambda word: time.sleep(1) or ["late"])
-    answers = []
-    view.spelling.suggest("rivr", answers.append)
-    qtbot.waitUntil(lambda: bool(answers), timeout=2000)
-    assert answers == [None]
+def test_suggestions_stream_in_and_stop(view, qtbot, monkeypatch):
+    found, finished = [], []
+    view.spelling.suggest("rivr", found.append, finished.append)
+    qtbot.waitUntil(lambda: bool(finished), timeout=5000)
+    assert "river" in found and finished == [True]
+
+    def slow(word, limit=8, stop=None, seconds=10.0):
+        yield "first"
+        while not stop.is_set():
+            time.sleep(0.01)
+        yield "never"
+
+    monkeypatch.setattr(view.spelling.checker, "iter_suggestions", slow)
+    found.clear(), finished.clear()
+    stop = view.spelling.suggest("rivr", found.append, finished.append)
+    qtbot.waitUntil(lambda: found == ["first"], timeout=2000)
+    stop()
+    qtbot.wait(100)
+    assert found == ["first"] and finished == []  # nothing delivered after stopping
 
 
 def test_context_menu_offers_suggestions_and_replaces(view, qtbot, monkeypatch):
@@ -158,6 +170,7 @@ def test_context_menu_offers_suggestions_and_replaces(view, qtbot, monkeypatch):
     position = view.document.toPlainText().index("rivr")
     view.show_context_menu(position + 1, QPoint(0, 0))
     assert view.document.toPlainText().startswith("The river ran")
+    qtbot.wait(200)  # a suggestion thread finishing after the menu closed must not touch it
     assert "Add “rivr” to the dictionary" in shown[0] and "Ignore “rivr”" in shown[0]
     view.editor.undo()
     assert view.document.toPlainText().startswith("The rivr ran")
