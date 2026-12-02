@@ -25,6 +25,7 @@ KEY_AUTOSAVE_ENABLED = "files/autosave_enabled"
 KEY_AUTOSAVE_MINUTES = "files/autosave_minutes"
 KEY_RECENT_FILES = "files/recent"
 KEY_LAST_DIRECTORY = "files/last_directory"
+KEY_LAST_EXPORT_DIRECTORY = "files/last_export_directory"
 KEY_WINDOW_GEOMETRY = "window/geometry"
 KEY_WINDOW_STATE = "window/state"
 
@@ -110,6 +111,14 @@ class Settings(QObject):
     @last_directory.setter
     def last_directory(self, directory: str) -> None:
         self._store.setValue(KEY_LAST_DIRECTORY, directory)
+
+    @property
+    def last_export_directory(self) -> str:
+        return self._store.value(KEY_LAST_EXPORT_DIRECTORY, "", type=str)
+
+    @last_export_directory.setter
+    def last_export_directory(self, directory: str) -> None:
+        self._store.setValue(KEY_LAST_EXPORT_DIRECTORY, directory)
 
     def window_geometry(self) -> QByteArray | None:
         return self._store.value(KEY_WINDOW_GEOMETRY, None)

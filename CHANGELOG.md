@@ -2,6 +2,21 @@
 
 Follows [semantic versioning](https://semver.org).
 
+## 0.4.0 — Export
+- File → Export: PDF, OpenDocument text (`.odt`), Word document (`.docx`)
+  and Markdown. Only the manuscript is exported; the story file itself is
+  not changed or saved.
+- Chapter delimiters from Settings are written between chapters as centred
+  text (the line style as `———`); scene breaks get some space around them.
+- Headings stay headings (Word/LibreOffice outline, Markdown `#`), with
+  bold, italic, underline, centred paragraphs and line breaks kept. The
+  font is the editor font from Settings, without the zoom.
+- PDF: A4 (Letter in US locales), 25 mm margins, page numbers, the story
+  title in the document properties.
+- The export dialog suggests the story's name and remembers the last
+  export folder.
+- New dependency: `python-docx`.
+
 ## 0.3.0 — Chapter editor
 - Rich-text manuscript editor with a toolbar and Edit / Format menus: undo,
   redo, cut, copy, paste, duplicate, delete, select all; bold, italic,

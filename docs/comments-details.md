@@ -157,3 +157,27 @@ Two Qt details forced this design (both found by experiment):
 
 Cost: about 65 ms for a 100,000-word manuscript with 30 chapters, measured
 offscreen.
+
+## src/birch/export/prepare.py, src/birch/export/writers.py
+
+### [8] Why the export copy gets explicit heading sizes and the ODT a post-pass
+
+The editor sizes headings with `QTextFormat.FontSizeAdjustment` (relative
+to the base font, so zoom scales them). Qt's ODF writer
+(`QTextDocumentWriter`, format `odf`) ignores that property, and it writes
+every block as a plain `text:p`, heading or not. Found by experiment with
+PySide6 6.12: an exported chapter heading came out as a bold paragraph in
+body-text size, and LibreOffice's Navigator listed no headings.
+
+So the export works on a copy of the document:
+
+- Heading fragments get a real point size (`HEADING_SCALE` × the base
+  font from Settings). The PDF, ODT and DOCX writers then all agree.
+- After Qt writes the ODT, `content.xml` is rewritten: the n-th `text:p`
+  belongs to the n-th block of the document (lists and table cells too),
+  so heading blocks become `text:h` with `text:outline-level`. If the
+  counts ever differ, the file is kept as Qt wrote it: correct text, just
+  no outline.
+- The ZIP is rewritten entry by entry with each entry's original
+  `ZipInfo`, which keeps `mimetype` first and uncompressed, as ODF
+  requires.

@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 
 from birch import APP_AUTHOR, APP_NAME, __version__
 from birch.document import StoryDocument
+from birch.export import FORMATS, ExportError, export_manuscript, format_by_key
 from birch.ui.editor.chapters_view import ChaptersView
 from birch.storage.birch_file import FILE_EXTENSION, BirchFileError
 from birch.settings import THEME_DARK, THEME_LIGHT, THEME_SYSTEM, Settings
@@ -160,6 +161,13 @@ class MainWindow(QMainWindow):
         self.save_as_action = self._add_action(
             file_menu, "Save &As…", QKeySequence.StandardKey.SaveAs, self.save_story_as
         )
+        file_menu.addSeparator()
+        self.export_menu = file_menu.addMenu("&Export")
+        self.export_actions: dict[str, QAction] = {}
+        for export_format in FORMATS:
+            action = self.export_menu.addAction(f"{export_format.label} ({export_format.extension})…")
+            action.triggered.connect(lambda _checked=False, key=export_format.key: self.export_story(key))
+            self.export_actions[export_format.key] = action
         file_menu.addSeparator()
         quit_action = QAction("&Quit", self)
         quit_action.setShortcut(QKeySequence.StandardKey.Quit)
@@ -348,6 +356,39 @@ class MainWindow(QMainWindow):
     def _open_recent(self, path: str) -> None:
         if self.maybe_save():
             self.open_path(path)
+
+    def export_story(self, key: str) -> bool:
+        """Exports the manuscript (not the boards); the story itself stays as it is."""
+        path = self.ask_export_path(key)
+        if not path:
+            return False
+        try:
+            written = export_manuscript(
+                self.manuscript_editor.document(), path, key,
+                font=self.settings.editor_font,
+                delimiter_style=self.settings.delimiter_style,
+                title=self.story_title(),
+            )
+        except ExportError as error:
+            QMessageBox.critical(self, "Cannot export", str(error))
+            return False
+        self.settings.last_export_directory = str(written.parent)
+        self.statusBar().showMessage(f"Exported to {written}", 5000)
+        return True
+
+    def story_title(self) -> str:
+        if self.document.story.title:
+            return self.document.story.title
+        return self.document.path.stem if self.document.path else "Untitled"
+
+    def ask_export_path(self, key: str) -> str:
+        export_format = format_by_key(key)
+        directory = self.settings.last_export_directory or self.settings.last_directory
+        start = str(Path(directory) / f"{self.story_title()}{export_format.extension}")
+        path, _ = QFileDialog.getSaveFileName(
+            self, f"Export as {export_format.label}", start, export_format.file_filter
+        )
+        return path
 
     def ask_open_path(self) -> str:
         path, _ = QFileDialog.getOpenFileName(self, "Open story", self.settings.last_directory, FILE_FILTER)
