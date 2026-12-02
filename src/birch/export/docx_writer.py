@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 import docx
@@ -15,6 +16,7 @@ from birch import APP_NAME, __version__
 from birch.export.prepare import HEADING_SCALE, blocks
 from birch.export.writers import ExportError
 
+PROGRESS_EVERY = 500  # blocks
 MAX_HEADING_LEVEL = 9  # Word's built-in "Heading 1" … "Heading 9"
 PX_TO_PT = 0.75
 LINE_SEPARATOR = " "  # Shift+Enter inside a paragraph
@@ -30,7 +32,8 @@ NUMBERED_LIST_STYLES = {
 }
 
 
-def write_docx(document: QTextDocument, path: Path, title: str, font: QFont) -> None:
+def write_docx(document: QTextDocument, path: Path, title: str, font: QFont,
+               progress: Callable[[int, int], None] | None = None) -> None:
     output = docx.Document()
     _set_up_styles(output, font)
     output.core_properties.title = title
@@ -40,8 +43,11 @@ def write_docx(document: QTextDocument, path: Path, title: str, font: QFont) -> 
     if body is not None:  # the template may start with an empty paragraph
         for paragraph in list(output.paragraphs):
             body.remove(paragraph._element)
-    for block in blocks(document):
+    total = document.blockCount()
+    for number, block in enumerate(blocks(document)):
         _add_block(output, block)
+        if progress is not None and number % PROGRESS_EVERY == 0:
+            progress(number, total)
     try:
         output.save(str(path))
     except OSError as error:
@@ -81,8 +87,11 @@ def _add_block(output, block: QTextBlock) -> None:
         if block_format.alignment() & flag:
             paragraph.alignment = alignment
             break
-    paragraph.paragraph_format.space_before = Pt(block_format.topMargin() * PX_TO_PT)
-    paragraph.paragraph_format.space_after = Pt(block_format.bottomMargin() * PX_TO_PT)
+    # Only what differs from the style: every property set here becomes XML python-docx has to build.
+    if block_format.topMargin() or level:
+        paragraph.paragraph_format.space_before = Pt(block_format.topMargin() * PX_TO_PT)
+    if block_format.bottomMargin() or level:
+        paragraph.paragraph_format.space_after = Pt(block_format.bottomMargin() * PX_TO_PT)
     for item in block:
         fragment = item.fragment()
         char_format = fragment.charFormat()
@@ -91,11 +100,14 @@ def _add_block(output, block: QTextBlock) -> None:
             if index:
                 run.add_break()
             run.add_text(part)
-            if level == 0:  # heading styles are bold already
-                run.bold = char_format.fontWeight() >= QFont.Weight.DemiBold or None
-            run.italic = char_format.fontItalic() or None
-            run.underline = char_format.fontUnderline() or None
-            run.font.strike = char_format.fontStrikeOut() or None
+            if level == 0 and char_format.fontWeight() >= QFont.Weight.DemiBold:  # headings are bold already
+                run.bold = True
+            if char_format.fontItalic():
+                run.italic = True
+            if char_format.fontUnderline():
+                run.underline = True
+            if char_format.fontStrikeOut():
+                run.font.strike = True
 
 
 def _list_style(block: QTextBlock) -> str | None:

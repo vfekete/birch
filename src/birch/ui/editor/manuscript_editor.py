@@ -4,24 +4,23 @@ from __future__ import annotations
 
 import re
 
-from PySide6.QtCore import QEvent, QMimeData, QObject, QRectF, QSizeF, Qt, Signal
+from PySide6.QtCore import QMimeData, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QFont,
     QKeyEvent,
     QPainter,
     QPaintEvent,
-    QResizeEvent,
     QTextBlockFormat,
     QTextCharFormat,
     QTextCursor,
     QTextFormat,
     QWheelEvent,
 )
-from PySide6.QtWidgets import QTextEdit, QWidget
+from PySide6.QtWidgets import QAbstractScrollArea, QTextEdit, QWidget
 
 from birch.ui.editor.chapters import CHAPTER_HEADING_LEVEL
 from birch.ui.editor.ornaments import DEFAULT_DELIMITER_STYLE, SCENE_BREAK_TEXT
-from birch.ui.editor.pages import PageGeometry, desk_color, page_geometry, paint_delimiters, paint_page
+from birch.ui.editor.pages import paint_delimiters
 
 ZOOM_MIN, ZOOM_MAX, ZOOM_STEP = 25, 300, 10
 CHAPTER_TOP_MARGIN = 72.0  # room for the delimiter ornament
@@ -35,7 +34,18 @@ WHEEL_STEP = 120  # angleDelta of one wheel notch
 
 
 class ManuscriptEditor(QTextEdit):
+    """The draft view, and the hidden input handler of the page view.
+
+    In draft view the text wraps at the widget's width and zoom scales the
+    font. In page view the document is laid out at the width of a page's
+    text area with the unzoomed font (the reference layout); the page view
+    then scales its painting by the zoom.
+    """
+
     zoom_changed = Signal(int)
+    zoom_requested = Signal(int)  # Ctrl+wheel: +1 / -1; the Chapters view decides
+    layout_about_to_change = Signal()  # font or width is about to change: remember the place
+    layout_changed = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -43,17 +53,23 @@ class ManuscriptEditor(QTextEdit):
         self.document().setDefaultStyleSheet(DEFAULT_STYLE_SHEET)
         self._base_font = QFont(self.font())
         self._zoom_percent = 100
+        self._reference_width: float | None = None  # set in page view
         self.delimiter_style = DEFAULT_DELIMITER_STYLE
-        self.page_geometry: PageGeometry | None = None  # None = draft view
         self.scroll_by_page = False
         self._wheel_notches = WheelNotches()
-        self.installEventFilter(self)  # paints the desk beside the page, see eventFilter
+        self.before_long_jump = None  # set by the Chapters view; returns True if it takes the key
 
-    # --- fonts and zoom ---------------------------------------------------
+    # --- fonts, zoom and layout width ---------------------------------------
+
+    @property
+    def base_font(self) -> QFont:
+        return QFont(self._base_font)
 
     def set_base_font(self, font: QFont) -> None:
+        if QFont(font) == self._base_font:
+            return
         self._base_font = QFont(font)
-        self._apply_zoom()
+        self._apply_layout()
 
     @property
     def zoom_percent(self) -> int:
@@ -63,7 +79,8 @@ class ManuscriptEditor(QTextEdit):
         percent = max(ZOOM_MIN, min(ZOOM_MAX, int(percent)))
         if percent != self._zoom_percent:
             self._zoom_percent = percent
-            self._apply_zoom()
+            if self._reference_width is None:  # the page view scales its painting instead
+                self._apply_layout()
             self.zoom_changed.emit(percent)
 
     def zoom_in(self) -> None:
@@ -75,80 +92,70 @@ class ManuscriptEditor(QTextEdit):
     def reset_zoom(self) -> None:
         self.set_zoom(100)
 
-    def _apply_zoom(self) -> None:
+    @property
+    def reference_layout(self) -> bool:
+        return self._reference_width is not None
+
+    def set_reference_width(self, width: float | None, force: bool = False) -> None:
+        """width: page view text width in layout pixels; None: draft view."""
+        if force or width != self._reference_width:
+            self._reference_width = width
+            self._apply_layout()
+
+    def zoomed_font(self) -> QFont:
         font = QFont(self._base_font)
         font.setPointSizeF(max(1.0, self._base_font.pointSizeF() * self._zoom_percent / 100))
-        self.setFont(font)
-        self.document().setDefaultFont(font)
-        if self.page_geometry is not None:
-            self._apply_layout(True)
+        return font
 
-    # --- page view ---------------------------------------------------------
-
-    @property
-    def page_view(self) -> bool:
-        return self.page_geometry is not None
-
-    def set_page_view(self, enabled: bool) -> None:
-        if enabled != self.page_view:
-            self._apply_layout(enabled)
-
-    def _apply_layout(self, pages: bool) -> None:
+    def _apply_layout(self) -> None:
+        """Every change here makes Qt lay the document out again, lazily from the top."""
+        self.layout_about_to_change.emit()
         document = self.document()
-        if pages:
-            geometry = page_geometry(self.logicalDpiY(), self._zoom_percent)
-            self.page_geometry = geometry
-            self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
-            # QTextEdit keeps the document's page size only in fixed-width mode; set it last.
+        if self._reference_width is not None:
+            font = QFont(self._base_font)
+            # The page view draws this layout scaled; sub-pixel antialiasing then gives coloured fringes.
+            font.setStyleStrategy(QFont.StyleStrategy.NoSubpixelAntialias)
+            self.setFont(font)
+            document.setDefaultFont(font)
+            document.setDocumentMargin(0.0)
             self.setLineWrapMode(QTextEdit.LineWrapMode.FixedPixelWidth)
-            self.setLineWrapColumnOrWidth(geometry.width)
-            document.setDocumentMargin(geometry.margin)
-            document.setPageSize(QSizeF(geometry.width, geometry.height))
+            self.setLineWrapColumnOrWidth(max(1, round(self._reference_width)))
         else:
-            self.page_geometry = None
-            self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+            font = self.zoomed_font()
+            self.setFont(font)
+            document.setDefaultFont(font)
             document.setDocumentMargin(DRAFT_DOCUMENT_MARGIN)
             self.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
-        self._update_viewport_margins()
-        self.viewport().update()
+        self.layout_changed.emit()
 
-    def _update_viewport_margins(self) -> None:
-        """Centres the page; the strips beside it show the desk."""
-        side = 0
-        if self.page_geometry is not None:
-            available = self.width() - 2 * self.frameWidth() - self.verticalScrollBar().sizeHint().width()
-            side = max(0, (available - self.page_geometry.width) // 2)
-        self.setViewportMargins(side, 0, side, 0)
-
-    def resizeEvent(self, event: QResizeEvent) -> None:
-        self._update_viewport_margins()
-        super().resizeEvent(event)
-
-    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        if watched is self and event.type() == QEvent.Type.Paint and self.page_geometry is not None:
-            painter = QPainter(self)
-            painter.fillRect(self.rect(), desk_color(self.palette()))
-            painter.end()
-        return super().eventFilter(watched, event)
+    def resizeEvent(self, event) -> None:
+        """A new width re-wraps everything; announce it so the view can keep its place without
+        QTextEdit laying out the whole text above the scroll position at once."""
+        if self._reference_width is not None:
+            # Page view: the width is fixed, but QTextEdit would still restart the whole layout and
+            # lay it out down to its (hidden) scroll position at once. Only resize the scroll area.
+            QAbstractScrollArea.resizeEvent(self, event)
+            return
+        rewraps = event.size().width() != event.oldSize().width()
+        if rewraps and event.oldSize().width() > 0:
+            self.layout_about_to_change.emit()
+            super().resizeEvent(event)
+            self.layout_changed.emit()
+        else:
+            super().resizeEvent(event)
 
     # --- scrolling ----------------------------------------------------------
 
     def scroll_pages(self, steps: int) -> None:
-        """Page view: snaps to page tops. Draft view: one screenful (minus a line) per step."""
+        """Page-by-page scrolling in the draft view: one screenful (minus a line) per step."""
         bar = self.verticalScrollBar()
-        if self.page_geometry is not None:
-            height = self.page_geometry.height
-            bar.setValue(int((round(bar.value() / height) + steps) * height))
-        else:
-            step = max(1, self.viewport().height() - self.fontMetrics().lineSpacing())
-            bar.setValue(bar.value() + steps * step)
+        step = max(1, self.viewport().height() - self.fontMetrics().lineSpacing())
+        bar.setValue(bar.value() + steps * step)
 
     def wheelEvent(self, event: QWheelEvent) -> None:
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
-            if event.angleDelta().y() > 0:
-                self.zoom_in()
-            elif event.angleDelta().y() < 0:
-                self.zoom_out()
+            if event.angleDelta().y():
+                self.zoom_requested.emit(1 if event.angleDelta().y() > 0 else -1)
             event.accept()
             return
         if self.scroll_by_page and event.angleDelta().y():
@@ -277,6 +284,9 @@ class ManuscriptEditor(QTextEdit):
             cursor.clearSelection()
             self.setTextCursor(cursor)
             return
+        if (event.key() == Qt.Key.Key_End and event.modifiers() & Qt.KeyboardModifier.ControlModifier
+                and self.before_long_jump is not None and self.before_long_jump(event)):
+            return  # the text below isn't laid out yet; the event comes back when it is
         if self.scroll_by_page and event.key() in (Qt.Key.Key_PageUp, Qt.Key.Key_PageDown):
             self._jump_page(event)
             return
@@ -310,28 +320,15 @@ class ManuscriptEditor(QTextEdit):
     # --- chapter delimiters ----------------------------------------------
 
     def paintEvent(self, event: QPaintEvent) -> None:
+        super().paintEvent(event)
         offset_x = self.horizontalScrollBar().value()
         offset_y = self.verticalScrollBar().value()
         visible = QRectF(event.rect()).translated(offset_x, offset_y)  # in document coordinates
-        if self.page_geometry is not None:
-            self._paint_pages(event, visible, offset_x, offset_y)
-        super().paintEvent(event)
         painter = QPainter(self.viewport())
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.translate(-offset_x, -offset_y)
-        page_height = self.page_geometry.height if self.page_geometry else None
         paint_delimiters(painter, self.document(), self.delimiter_style, visible,
-                         self.palette().color(self.palette().ColorRole.Text), self.font(), page_height)
-        painter.end()
-
-    def _paint_pages(self, event: QPaintEvent, visible: QRectF, offset_x: int, offset_y: int) -> None:
-        geometry = self.page_geometry
-        painter = QPainter(self.viewport())
-        painter.fillRect(event.rect(), desk_color(self.palette()))
-        painter.translate(-offset_x, -offset_y)
-        for index in range(geometry.page_at(visible.top()), geometry.page_at(visible.bottom()) + 1):
-            paint_page(painter, geometry.visible_page_rect(index), index + 1, self.palette(), self.font(),
-                       geometry.margin)
+                         self.palette().color(self.palette().ColorRole.Text), self.font())
         painter.end()
 
 

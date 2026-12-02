@@ -7,18 +7,38 @@ Follows [semantic versioning](https://semver.org).
   manuscript on A4 pages (Letter in US locales) with 25 mm margins, gaps
   between pages and page numbers. The draft view (one endless column) is
   still the default. Remembered between sessions.
+- Pages break where the PDF export breaks them (the text is laid out with
+  print metrics), and zooming only scales the pages: a page holds the same
+  text at every zoom.
 - Zoomed out in page view, as many pages as fit are shown side by side;
-  zooming back in returns to one column. You can keep writing there:
-  click to place the cursor, Shift+click or drag to select, double-click
-  selects a word, typing, shortcuts and undo work as usual. Settings →
-  Zoomed out can turn this off ("One column of pages").
+  you can keep writing there (click, Shift+click or drag to select,
+  double-click selects a word; typing, shortcuts and undo as usual).
+  Settings → Zoomed out can turn this off ("One column of pages").
 - Settings → Scrolling: smooth (default) or page by page. Page by page
   makes one wheel notch or PgUp/PgDn jump to the next page (a row of pages
   when side by side; a screenful in the draft view), with the cursor
   keeping its place on the screen.
+- Status bar: the number of pages in page view ("about …" while still
+  counting), and word and page counts with the thousands separator of
+  your language (1,234,567 / 1 234 567 / 1'234'567).
+- Long manuscripts (tested with 3.6 million words) stay responsive:
+  opening, re-laying out after zoom or a window resize, switching views,
+  counting words and pages all work in small steps in the background. A
+  progress window with Cancel appears when something takes longer than a
+  moment. Cancelling an opening story leaves an empty new story.
+- Exports run in a separate process with a progress window and Cancel;
+  the window stays usable meanwhile.
+- PDF export of very long manuscripts no longer ends in blank pages (it is
+  printed in parts of a few hundred pages, with a page break between
+  parts). Chapter headings in exports now have the same size as in the
+  editor.
+- Zoom now goes down to 25 %. When the cursor is on screen, zooming and
+  switching views keep it on screen.
 - A chapter that starts on a new page gets no delimiter ornament above it.
-- Zoom now goes down to 25 %.
-- The minimap is hidden while pages are shown side by side.
+- Known limit: Qt can't show a single document taller than about 8.4
+  million pixels. A manuscript of several million words in the draft view
+  at a high zoom or in a narrow window hits it; Birch then says so in the
+  status bar.
 
 ## 0.4.0 — Export
 - File → Export: PDF, OpenDocument text (`.odt`), Word document (`.docx`)

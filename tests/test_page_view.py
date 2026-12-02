@@ -1,13 +1,15 @@
+import random
+
 import pytest
-from PySide6.QtCore import QPoint, QPointF, Qt
-from PySide6.QtGui import QFont, QPageSize, QTextCursor
+from PySide6.QtCore import QLocale, QPoint, QPointF, Qt
+from PySide6.QtGui import QFont, QPageSize, QTextCursor, QTextDocument, QWheelEvent
 from PySide6.QtWidgets import QApplication
 
 from birch.export.prepare import export_document
 from birch.ui.editor.chapters_view import ChaptersView
-from birch.ui.editor.manuscript_editor import ManuscriptEditor
+from birch.ui.editor.manuscript_editor import DEFAULT_STYLE_SHEET, ManuscriptEditor
 from birch.ui.editor.ornaments import DIAMONDS
-from birch.ui.editor.pages import page_count, page_geometry
+from birch.ui.editor.pages import Paginator, page_geometry
 from birch.ui.main_window import MainWindow
 from birch.ui.settings_dialog import SettingsDialog
 
@@ -23,15 +25,31 @@ def long_html(chapters=3, paragraphs=10):
     return "".join(parts)
 
 
-@pytest.fixture
-def editor(qtbot):
-    editor = ManuscriptEditor()
-    qtbot.addWidget(editor)
-    editor.set_base_font(QFont("Serif", 12))
-    editor.resize(1000, 700)
-    editor.show()
-    editor.setHtml(long_html())
-    return editor
+def laid_out_document(html, width=600.0):
+    document = QTextDocument()
+    document.setDefaultStyleSheet(DEFAULT_STYLE_SHEET)
+    document.setDefaultFont(QFont("Serif", 12))
+    document.setDocumentMargin(0)
+    document.setTextWidth(width)
+    document.setHtml(html)
+    return document
+
+
+def assert_valid_breaks(document, paginator):
+    """Every page starts at a line top, and no line crosses a page's bottom."""
+    layout, block = document.documentLayout(), document.begin()
+    starts = paginator.starts
+    line_tops = set()
+    while block.isValid():
+        top = layout.blockBoundingRect(block).top()
+        for index in range(block.layout().lineCount()):
+            line = block.layout().lineAt(index)
+            line_top, line_bottom = top + line.y(), top + line.y() + line.height()
+            line_tops.add(line_top)
+            page = paginator.page_of_y(line_top)
+            assert line_bottom <= starts[page] + paginator.text_height + 0.01
+        block = block.next()
+    assert set(starts[1:]) <= line_tops
 
 
 @pytest.fixture
@@ -43,237 +61,263 @@ def view(qtbot):
     view.show()
     view.editor.setHtml(long_html())
     view.set_page_options(page_view=True, scroll_by_page=False, side_by_side=True)
+    view.run_pending_layout()
     return view
 
 
-def show_grid(view, qtbot):
-    view.editor.set_zoom(25)
-    qtbot.waitUntil(lambda: view.grid_shown)
-    view.grid.update_scroll_range()
-
-
-# --- geometry ---------------------------------------------------------------
+# --- geometry and page breaks -------------------------------------------------
 
 def test_a4_page_at_96_dpi():
-    geometry = page_geometry(96, 100, A4)
+    geometry = page_geometry(96, A4)
     assert (geometry.width, geometry.height) == (794, 1123)
     assert geometry.margin == pytest.approx(94.49, abs=0.01)
+    assert geometry.text_width == pytest.approx(794 - 2 * 94.49, abs=0.02)
 
 
-def test_page_scales_with_zoom():
-    half = page_geometry(96, 50, A4)
-    assert (half.width, half.height) == (397, 561)
-    assert half.gap == 10
+def test_paginator_breaks_at_lines(qapp):
+    document = laid_out_document(long_html(4, 12))
+    paginator = Paginator(document, 700)
+    paginator.extend_all()
+    assert paginator.complete and paginator.page_count() >= 4
+    assert_valid_breaks(document, paginator)
 
 
-# --- the editor in page view ---------------------------------------------------
+def test_paginator_is_lazy(qapp):
+    document = laid_out_document(long_html(6, 12))
+    paginator = Paginator(document, 500)
+    paginator.extend_to_page(1)  # page 1 and where it ends
+    assert not paginator.complete and paginator.page_count() == 3
+    assert paginator.estimated_page_count() > 3
 
-def test_page_view_paginates_the_document(editor):
-    editor.set_page_view(True)
-    geometry = editor.page_geometry
+
+@pytest.mark.parametrize("seed", range(6))
+def test_paginator_after_edits_matches_a_fresh_one(qapp, seed):
+    rng = random.Random(seed)
+    document = laid_out_document(long_html(3, 10))
+    paginator = Paginator(document, 500)
+    paginator.set_enabled(True)
+    paginator.extend_all()
+    for _ in range(25):
+        cursor = QTextCursor(document)
+        cursor.setPosition(rng.randint(0, document.characterCount() - 1))
+        action = rng.choice(["type", "enter", "delete", "paste"])
+        if action == "type":
+            cursor.insertText("several more words " * rng.randint(1, 8))
+        elif action == "enter":
+            cursor.insertBlock()
+        elif action == "delete":
+            cursor.movePosition(QTextCursor.MoveOperation.NextWord, QTextCursor.MoveMode.KeepAnchor,
+                                rng.randint(1, 40))
+            cursor.removeSelectedText()
+        else:
+            cursor.insertHtml(f"<p>{PARAGRAPH}</p><h1>Inserted</h1>")
+        paginator.extend_all()
+        fresh = Paginator(document, 500)
+        fresh.extend_all()
+        assert paginator.starts == fresh.starts, action
+
+
+# --- the editor's two layouts ----------------------------------------------------
+
+@pytest.fixture
+def editor(qtbot):
+    editor = ManuscriptEditor()
+    qtbot.addWidget(editor)
+    editor.set_base_font(QFont("Serif", 12))
+    editor.resize(1000, 700)
+    editor.show()
+    editor.setHtml(long_html())
+    return editor
+
+
+def test_reference_layout_ignores_zoom(editor):
+    editor.set_reference_width(600)
+    editor.set_zoom(200)
     document = editor.document()
-    assert document.pageSize().width() == geometry.width
-    assert document.pageSize().height() == geometry.height
-    assert page_count(document, geometry) >= 3
-    layout, block = document.documentLayout(), document.begin()
-    while block.isValid():  # no line crosses a page edge or sits in a margin
-        top = layout.blockBoundingRect(block).top()
-        for index in range(block.layout().lineCount()):
-            line = block.layout().lineAt(index)
-            line_top, line_bottom = top + line.y(), top + line.y() + line.height()
-            assert geometry.page_at(line_top) == geometry.page_at(line_bottom - 0.01)
-            assert line_top % geometry.height >= geometry.margin - 0.5
-            assert line_bottom % geometry.height <= geometry.height - geometry.margin + 0.5
-        block = block.next()
-
-
-def test_page_view_survives_resizing_and_zoom(editor, qtbot):
-    editor.set_page_view(True)
-    editor.resize(600, 500)
-    editor.set_zoom(150)
-    assert editor.document().pageSize().width() == editor.page_geometry.width
-    assert editor.page_geometry.width == page_geometry(editor.logicalDpiY(), 150).width
-    assert editor.document().pageSize().height() == editor.page_geometry.height
-
-
-def test_page_is_centred(editor):
-    editor.set_page_view(True)
-    margins = editor.viewportMargins()
-    assert margins.left() == margins.right() > 0
-    assert editor.viewport().width() == editor.page_geometry.width
-
-
-def test_back_to_draft(editor):
-    editor.set_page_view(True)
-    editor.set_page_view(False)
-    assert editor.page_geometry is None
-    assert editor.document().pageSize().height() < 0
-    assert editor.document().documentMargin() == 4
-    assert editor.viewportMargins().left() == 0
+    assert document.textWidth() == 600
+    assert document.documentMargin() == 0
+    assert document.defaultFont().pointSizeF() == 12
+    editor.set_reference_width(None)
+    assert document.defaultFont().pointSizeF() == 24
+    assert document.documentMargin() == 4
+    assert editor.lineWrapMode() == editor.LineWrapMode.WidgetWidth
 
 
 def test_export_ignores_page_view(editor):
     draft = export_document(editor.document(), QFont("Serif", 12), DIAMONDS).toHtml()
-    editor.set_page_view(True)
+    editor.set_reference_width(600)
     paged = export_document(editor.document(), QFont("Serif", 12), DIAMONDS)
     assert paged.pageSize().height() < 0
     assert paged.toHtml() == draft
 
 
-# --- page-by-page scrolling ---------------------------------------------------------
-
-def test_scroll_pages_snaps_to_page_tops(editor):
-    editor.set_page_view(True)
-    height = editor.page_geometry.height
-    bar = editor.verticalScrollBar()
-    bar.setValue(int(height * 0.3))
-    editor.scroll_pages(1)
-    assert bar.value() == height
-    editor.scroll_pages(1)
-    assert bar.value() == 2 * height
-    editor.scroll_pages(-1)
-    assert bar.value() == height
-
-
 def test_draft_scroll_pages_moves_a_screenful(editor):
-    bar = editor.verticalScrollBar()
     editor.scroll_pages(1)
-    assert bar.value() == editor.viewport().height() - editor.fontMetrics().lineSpacing()
+    assert editor.verticalScrollBar().value() == editor.viewport().height() - editor.fontMetrics().lineSpacing()
 
 
-def wheel(qtbot, widget, delta, modifiers=Qt.KeyboardModifier.NoModifier):
-    from PySide6.QtGui import QWheelEvent
-
+def wheel(widget, delta, modifiers=Qt.KeyboardModifier.NoModifier):
     position = QPointF(widget.width() / 2, widget.height() / 2)
     event = QWheelEvent(position, QPointF(widget.mapToGlobal(position.toPoint())), QPoint(), QPoint(0, delta),
                         Qt.MouseButton.NoButton, modifiers, Qt.ScrollPhase.NoScrollPhase, False)
     QApplication.sendEvent(widget, event)
 
 
-def test_wheel_jumps_a_page_per_notch(editor, qtbot):
-    editor.set_page_view(True)
+def test_draft_wheel_by_page_with_touchpad_deltas(editor):
     editor.scroll_by_page = True
-    height = editor.page_geometry.height
-    wheel(qtbot, editor.viewport(), -120)
-    assert editor.verticalScrollBar().value() == height
-    for _ in range(3):  # touchpad: small deltas add up to one notch
-        wheel(qtbot, editor.viewport(), -40)
-    assert editor.verticalScrollBar().value() == 2 * height
+    step = editor.viewport().height() - editor.fontMetrics().lineSpacing()
+    wheel(editor.viewport(), -120)
+    assert editor.verticalScrollBar().value() == step
+    for _ in range(3):
+        wheel(editor.viewport(), -40)
+    assert editor.verticalScrollBar().value() == 2 * step
 
 
-def test_smooth_wheel_is_unchanged(editor, qtbot):
-    editor.set_page_view(True)
-    wheel(qtbot, editor.viewport(), -120)
-    assert 0 < editor.verticalScrollBar().value() < editor.page_geometry.height
+# --- the page view ---------------------------------------------------------------
+
+def test_page_view_shows_pages(view):
+    assert view.page_view_shown
+    assert view.editor.reference_layout
+    assert view.document.textWidth() == pytest.approx(view.page_view.page_geometry.text_width, abs=1)
+    assert len(view.page_view.visible_pages()) >= 1
 
 
-def test_page_down_moves_cursor_a_page(editor, qtbot):
-    editor.set_page_view(True)
-    editor.scroll_by_page = True
-    editor.setFocus()
-    qtbot.keyClick(editor, Qt.Key.Key_PageDown)
-    assert editor.verticalScrollBar().value() == editor.page_geometry.height
-    assert editor.textCursor().position() > 0
-    rect = editor.cursorRect()
-    assert 0 <= rect.top() < editor.viewport().height()
-    qtbot.keyClick(editor, Qt.Key.Key_PageUp, Qt.KeyboardModifier.ShiftModifier)
-    assert editor.textCursor().hasSelection()
+def test_zoom_keeps_page_breaks(view, qtbot):
+    paginator = view.page_view.paginator
+    paginator.extend_all()
+    before = list(paginator.starts)
+    for zoom in (40, 175, 300):
+        view.editor.set_zoom(zoom)
+        paginator.extend_all()
+        assert paginator.starts == before
+    assert view.document.defaultFont().pointSizeF() == 12
 
 
-# --- pages side by side -----------------------------------------------------------------
-
-def test_grid_appears_when_zoomed_out(view, qtbot):
-    assert not view.grid_shown
-    show_grid(view, qtbot)
-    assert view.grid.columns() >= 2
-    assert not view.minimap.isVisible()
-    view.editor.set_zoom(100)
-    qtbot.waitUntil(lambda: not view.grid_shown)
-    assert view.minimap.isVisible()
-
-
-def test_no_grid_when_side_by_side_is_off(view, qtbot):
+def test_side_by_side_when_zoomed_out(view):
+    pages = view.page_view
+    assert pages.columns() == 1
+    view.editor.set_zoom(30)
+    assert pages.columns() >= 2
     view.set_page_options(page_view=True, scroll_by_page=False, side_by_side=False)
-    view.editor.set_zoom(25)
-    qtbot.wait(50)
-    assert not view.grid_shown
+    assert pages.columns() == 1
 
 
-def test_no_grid_in_draft_view(view, qtbot):
-    view.set_page_options(page_view=False, scroll_by_page=False, side_by_side=True)
-    view.editor.set_zoom(25)
-    qtbot.wait(50)
-    assert not view.grid_shown
-
-
-def test_grid_click_places_cursor_on_the_right_page(view, qtbot):
-    show_grid(view, qtbot)
-    grid, geometry = view.grid, view.editor.page_geometry
-    origin = grid.page_origin(1)  # second page, first line of text
-    point = QPointF(origin.x() + geometry.margin + 2, origin.y() + geometry.margin + 2)
-    qtbot.mouseClick(grid.viewport(), Qt.MouseButton.LeftButton, pos=point.toPoint())
+def test_click_places_cursor_on_the_right_page(view, qtbot):
+    pages = view.page_view
+    view.editor.set_zoom(30)
+    geometry, zoom = pages.page_geometry, pages.zoom
+    origin = pages.page_origin(1)
+    point = QPointF(origin.x() + (geometry.margin + 2) * zoom, origin.y() + (geometry.margin + 2) * zoom)
+    qtbot.mouseClick(pages.viewport(), Qt.MouseButton.LeftButton, pos=point.toPoint())
     position = view.editor.textCursor().position()
-    block_top = view.document.documentLayout().blockBoundingRect(view.document.findBlock(position)).bottom()
-    assert geometry.page_at(block_top) >= 1
-    assert grid.hasFocus()
-    caret = grid.cursor_rect()
-    assert abs(caret.left() - point.x()) < 10 and abs(caret.top() - point.y()) < geometry.margin
+    block = view.document.findBlock(position)
+    line = block.layout().lineForTextPosition(position - block.position())
+    line_top = view.document.documentLayout().blockBoundingRect(block).top() + line.y()
+    assert pages.paginator.page_of_y(line_top) == 1
+    assert pages.hasFocus()
+    caret = pages.cursor_rect()
+    assert abs(caret.left() - point.x()) < 6 and abs(caret.top() - point.y()) < 6
 
 
-def test_typing_in_the_grid_edits_the_document(view, qtbot):
-    show_grid(view, qtbot)
-    grid = view.grid
+def test_typing_in_the_page_view_edits_the_document(view, qtbot):
+    pages = view.page_view
     view.editor.moveCursor(QTextCursor.MoveOperation.Start)
-    grid.setFocus()
-    qtbot.keyClicks(grid, "Hi ")
+    pages.setFocus()
+    qtbot.keyClicks(pages, "Hi ")
     assert view.document.toPlainText().startswith("Hi Chapter 1")
     view.editor.undo()
     assert view.document.toPlainText().startswith("Chapter 1")
 
 
 def test_shift_click_and_double_click_select(view, qtbot):
-    show_grid(view, qtbot)
-    grid, geometry = view.grid, view.editor.page_geometry
+    pages = view.page_view
     view.editor.moveCursor(QTextCursor.MoveOperation.Start)
-    origin = grid.page_origin(0)
-    inside = QPoint(int(origin.x() + geometry.width / 2), int(origin.y() + geometry.height / 2))
-    qtbot.mouseClick(grid.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier, inside)
+    origin, geometry, zoom = pages.page_origin(0), pages.page_geometry, pages.zoom
+    inside = QPoint(int(origin.x() + geometry.width * zoom / 2), int(origin.y() + geometry.height * zoom / 2))
+    qtbot.mouseClick(pages.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier, inside)
     cursor = view.editor.textCursor()
     assert cursor.anchor() == 0 and cursor.position() > 0
-    qtbot.mouseDClick(grid.viewport(), Qt.MouseButton.LeftButton, pos=inside)
+    qtbot.mouseDClick(pages.viewport(), Qt.MouseButton.LeftButton, pos=inside)
     selected = view.editor.textCursor().selectedText()
     assert selected and " " not in selected
 
 
-def test_ctrl_wheel_in_grid_zooms(view, qtbot):
-    show_grid(view, qtbot)
-    wheel(qtbot, view.grid.viewport(), 120, Qt.KeyboardModifier.ControlModifier)
-    assert view.editor.zoom_percent == 35
+def test_ctrl_wheel_zooms_without_relayout(view):
+    width = view.document.textWidth()
+    wheel(view.page_view.viewport(), 120, Qt.KeyboardModifier.ControlModifier)
+    assert view.editor.zoom_percent == 110
+    assert view.document.textWidth() == width
 
 
-def test_switching_keeps_the_place(view, qtbot):
-    geometry = view.editor.page_geometry
-    view.editor.verticalScrollBar().setValue(geometry.page_top(3))
-    position = view.first_visible_position()
-    show_grid(view, qtbot)
-    page = view.editor.page_geometry.page_at(
-        view.document.documentLayout().blockBoundingRect(view.document.findBlock(position)).top())
-    first = view.grid.first_visible_page()
-    assert first <= page < first + view.grid.columns() * 2
+def test_wheel_by_page_jumps_a_row(view):
+    view.editor.scroll_by_page = True
+    pages = view.page_view
+    wheel(pages.viewport(), -120)
+    assert pages.verticalScrollBar().value() == int(pages.row_height())
 
 
-def test_go_to_chapter_scrolls_the_grid(view, qtbot):
-    show_grid(view, qtbot)
-    view.editor.set_zoom(40)  # some pages below the window
-    qtbot.waitUntil(lambda: view.grid.verticalScrollBar().maximum() > 0)
+def test_go_to_chapter_scrolls_the_page_view(view):
     view.go_to_chapter(2)
     assert view.editor.textCursor().block().text() == "Chapter 3"
-    assert view.grid.verticalScrollBar().value() > 0
-    caret = view.grid.cursor_rect()
-    assert 0 <= caret.top() and caret.bottom() <= view.grid.viewport().height()
+    assert view.page_view.verticalScrollBar().value() > 0
+    caret = view.page_view.cursor_rect()
+    assert 0 <= caret.top() and caret.bottom() <= view.page_view.viewport().height()
 
 
-# --- menu and settings ---------------------------------------------------------------------
+def cursor_on_screen(view):
+    if view.page_view_shown:
+        rect, height = view.page_view.cursor_rect(), view.page_view.viewport().height()
+    else:
+        rect, height = view.editor.cursorRect(), view.editor.viewport().height()
+    return 0 <= rect.top() and rect.bottom() <= height
+
+
+def test_switching_views_and_zooming_keep_the_cursor_on_screen(view):
+    view.go_to_chapter(2)
+    for page_view, zoom in ((False, 100), (False, 170), (True, 170), (True, 60), (False, 60)):
+        view.set_page_options(page_view=page_view, scroll_by_page=False, side_by_side=True)
+        view.editor.set_zoom(zoom)
+        view.run_pending_layout()
+        assert cursor_on_screen(view), (page_view, zoom)
+        assert view.editor.textCursor().block().text() == "Chapter 3"
+
+
+def test_page_count_is_reported(qtbot):
+    view = ChaptersView()
+    qtbot.addWidget(view)
+    view.resize(1000, 700)
+    view.show()
+    view.editor.setHtml(long_html())
+    reports = []
+    view.page_count_changed.connect(lambda pages, final: reports.append((pages, final)))
+    view.set_page_options(page_view=True, scroll_by_page=False, side_by_side=True)
+    qtbot.waitUntil(lambda: reports and reports[-1][1], timeout=3000)
+    assert reports[-1][0] == view.page_view.paginator.page_count() >= 2
+
+
+# --- loading, waiter, status bar ----------------------------------------------------
+
+def test_chunked_loading_matches_set_html(view, monkeypatch, qtbot):
+    from birch.ui.editor import loading
+
+    reference = QTextDocument()
+    reference.setDefaultStyleSheet(DEFAULT_STYLE_SHEET)
+    reference.setHtml(long_html(5, 20))
+    html = reference.toHtml()
+    monkeypatch.setattr(loading, "SMALL_HTML", 0)
+    monkeypatch.setattr(loading, "CHUNK_CHARACTERS", 3000)
+    done = []
+    task = view.load_manuscript(html, 100, 500, on_finished=lambda: done.append(True))
+    task.run_to_end()
+    assert done
+    expected = QTextDocument()
+    expected.setDefaultStyleSheet(DEFAULT_STYLE_SHEET)
+    expected.setHtml(html)
+    assert view.document.toPlainText() == expected.toPlainText()
+    assert view.chapter_index.titles == [f"Chapter {n}" for n in range(1, 6)]
+    assert view.editor.textCursor().position() == 500
+    assert not view.document.isUndoAvailable()
+
 
 @pytest.fixture
 def window(qtbot, settings):
@@ -285,13 +329,46 @@ def window(qtbot, settings):
     window.deleteLater()
 
 
+def test_cancelled_loading_leaves_an_empty_story(window, monkeypatch, tmp_path):
+    from birch.ui.editor import loading
+
+    monkeypatch.setattr(loading, "SMALL_HTML", 0)
+    monkeypatch.setattr(loading, "CHUNK_CHARACTERS", 200)
+    window.manuscript_editor.setHtml(long_html(10, 30))
+    window.document.save(tmp_path / "long.birch")
+    window.document.story.manuscript_html = window.manuscript_editor.toHtml()
+    monkeypatch.setattr("birch.ui.tasks.SLICE_MS", 0)
+    task = window.chapters_view.load_manuscript(window.document.story.manuscript_html, 100, 0,
+                                                on_cancelled=window._story_load_cancelled)
+    assert task.running
+    task.cancel()
+    assert window.document.path is None
+    assert window.manuscript_editor.toPlainText() == ""
+
+
+def test_word_count_uses_locale_grouping(window):
+    QLocale.setDefault(QLocale("de_CH"))
+    try:
+        window._show_word_count(1234567)
+        assert window.word_count_label.text() == "1'234'567 words"
+        QLocale.setDefault(QLocale("sk_SK"))
+        window._show_word_count(1234567)
+        assert window.word_count_label.text() == "1 234 567 words"
+        window._show_page_count(8393, False)
+        assert window.page_count_label.text() == "about 8 393 pages…"
+    finally:
+        QLocale.setDefault(QLocale.system())
+
+
 def test_view_menu_toggles_page_view(window, settings):
     action = window.chapters_view.actions["page_view"]
-    assert not action.isChecked() and not window.manuscript_editor.page_view
+    assert not action.isChecked() and not window.chapters_view.page_view_shown
     action.trigger()
-    assert settings.page_view and window.manuscript_editor.page_view
+    assert settings.page_view and window.chapters_view.page_view_shown
+    assert window.page_count_label.isVisible()
     action.trigger()
-    assert not settings.page_view and not window.manuscript_editor.page_view
+    assert not settings.page_view and not window.chapters_view.page_view_shown
+    assert not window.page_count_label.isVisible()
 
 
 def test_settings_dialog_stores_page_options(settings, qtbot, window):
@@ -302,4 +379,4 @@ def test_settings_dialog_stores_page_options(settings, qtbot, window):
     dialog.accept()
     assert settings.scroll_by_page and not settings.pages_side_by_side
     assert window.manuscript_editor.scroll_by_page
-    assert not window.chapters_view.pages_side_by_side
+    assert not window.chapters_view.page_view.side_by_side

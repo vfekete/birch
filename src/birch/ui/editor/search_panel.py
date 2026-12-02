@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import bisect
+
 from dataclasses import dataclass
 
 from PySide6.QtCore import Qt, QTimer, Signal
@@ -19,11 +21,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from birch.ui.editor.chapters import chapter_index_at, find_chapters
+from birch.ui.editor.chapter_index import ChapterIndex
+from birch.ui.editor.chapters import find_chapters
 
 CONTEXT_CHARACTERS = 40
 MAX_RESULTS = 1000
-SEARCH_DELAY_MS = 250
+SEARCH_DELAY_MS = 400
 
 
 @dataclass(frozen=True)
@@ -34,7 +37,8 @@ class SearchHit:
     context: str
 
 
-def find_all(document: QTextDocument, text: str, case_sensitive: bool, whole_words: bool) -> list[SearchHit]:
+def find_all(document: QTextDocument, text: str, case_sensitive: bool, whole_words: bool,
+             chapter_index: ChapterIndex | None = None) -> list[SearchHit]:
     if not text:
         return []
     flags = QTextDocument.FindFlag(0)
@@ -42,7 +46,11 @@ def find_all(document: QTextDocument, text: str, case_sensitive: bool, whole_wor
         flags |= QTextDocument.FindFlag.FindCaseSensitively
     if whole_words:
         flags |= QTextDocument.FindFlag.FindWholeWords
-    chapters = find_chapters(document)
+    if chapter_index is None:
+        found = find_chapters(document)
+        starts, titles = [c.start for c in found], [c.title for c in found]
+    else:
+        starts, titles = chapter_index.starts, chapter_index.titles
     hits = []
     cursor = QTextCursor(document)
     while len(hits) < MAX_RESULTS:
@@ -50,8 +58,8 @@ def find_all(document: QTextDocument, text: str, case_sensitive: bool, whole_wor
         if cursor.isNull():
             break
         start, end = cursor.selectionStart(), cursor.selectionEnd()
-        index = chapter_index_at(chapters, start)
-        chapter = chapters[index].title if index >= 0 else "Before the first chapter"
+        index = bisect.bisect_right(starts, start) - 1
+        chapter = titles[index] if index >= 0 else "Before the first chapter"
         hits.append(SearchHit(start, end, chapter, context_around(cursor)))
     return hits
 
@@ -72,9 +80,11 @@ class SearchPanel(QWidget):
     hit_activated = Signal(int, int)
     closed = Signal()
 
-    def __init__(self, document: QTextDocument, parent: QWidget | None = None) -> None:
+    def __init__(self, document: QTextDocument, chapter_index: ChapterIndex | None = None,
+                 parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._document = document
+        self._chapter_index = chapter_index
         self.hits: list[SearchHit] = []
 
         self.find_edit = QLineEdit()
@@ -151,7 +161,7 @@ class SearchPanel(QWidget):
 
     def refresh(self) -> None:
         self.hits = find_all(self._document, self.find_edit.text(), self.case_checkbox.isChecked(),
-                             self.whole_words_checkbox.isChecked())
+                             self.whole_words_checkbox.isChecked(), self._chapter_index)
         self.results.clear()
         for hit in self.hits:
             item = QListWidgetItem(f"{hit.chapter}\n{hit.context}")

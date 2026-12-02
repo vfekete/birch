@@ -80,7 +80,7 @@ def test_no_delimiter_style_adds_nothing(source):
 def test_headings_get_explicit_sizes(source):
     document = export_document(source, FONT, DIAMONDS)
     heading = next(iter(document.findBlockByNumber(0))).fragment()
-    assert heading.charFormat().fontPointSize() == pytest.approx(21.6)
+    assert heading.charFormat().fontPointSize() == pytest.approx(24.0)  # 2x, as in the editor
     assert document.defaultFont().pointSizeF() == 12
 
 
@@ -113,7 +113,7 @@ def test_odt_has_outline_headings(source, tmp_path):
     with zipfile.ZipFile(path) as archive:
         first = archive.infolist()[0]
         assert first.filename == "mimetype" and first.compress_type == zipfile.ZIP_STORED
-        assert b'fo:font-size="21.6pt"' in archive.read("content.xml")
+        assert b'fo:font-size="24pt"' in archive.read("content.xml")
     assert not (tmp_path / "story.odt.tmp").exists()
 
 
@@ -179,30 +179,59 @@ def window(qtbot, settings):
     window.deleteLater()
 
 
-def test_export_from_menu(window, tmp_path, monkeypatch, settings):
+def wait_for_export(window, qtbot):
+    job = window.export_job
+    qtbot.waitUntil(lambda: not job.running, timeout=60_000)
+    return job
+
+
+def test_export_from_menu_runs_in_a_separate_process(window, tmp_path, monkeypatch, settings, qtbot):
     asked = []
     monkeypatch.setattr(window, "ask_export_path", lambda key: asked.append(key) or str(tmp_path / "out"))
     window.manuscript_editor.insert_chapter("Chapter 1")
     window.manuscript_editor.textCursor().insertText("Hello")
     window.export_actions["docx"].trigger()
     assert asked == ["docx"]
+    wait_for_export(window, qtbot)
     assert [p.text for p in docx.Document(str(tmp_path / "out.docx")).paragraphs] == ["Chapter 1", "Hello"]
     assert settings.last_export_directory == str(tmp_path)
     assert "Exported to" in window.statusBar().currentMessage()
     assert window.document.modified  # exporting is not saving
 
 
-def test_export_cancelled(window, monkeypatch):
+def test_export_can_be_cancelled(window, tmp_path, monkeypatch, qtbot):
+    monkeypatch.setattr(window, "ask_export_path", lambda key: str(tmp_path / "out"))
+    window.manuscript_editor.setPlainText("text " * 1000)
+    assert window.export_story("pdf")
+    window.export_job.cancel()
+    assert not window.export_job.running
+    assert not (tmp_path / "out.pdf").exists()
+    assert "cancelled" in window.statusBar().currentMessage()
+
+
+def test_export_cancelled_dialog(window, monkeypatch):
     monkeypatch.setattr(window, "ask_export_path", lambda key: "")
     assert not window.export_story("pdf")
 
 
-def test_export_error_is_shown(window, tmp_path, monkeypatch):
+def test_unwritable_target_is_reported_at_once(window, tmp_path, monkeypatch):
     shown = []
     monkeypatch.setattr(window, "ask_export_path", lambda key: str(tmp_path / "missing" / "out"))
     monkeypatch.setattr(QMessageBox, "critical", lambda *args: shown.append(args[1:3]))
     assert not window.export_story("odt")
     assert shown and shown[0][0] == "Cannot export"
+
+
+def test_worker_reports_errors(window, tmp_path, monkeypatch, qtbot):
+    from birch.export.process import ExportProcess
+
+    target = tmp_path / "out.odt"
+    job = ExportProcess("<p>x</p>", "nonsense", target, "Serif", 12, DIAMONDS, "T", "")
+    failures = []
+    job.failed.connect(failures.append)
+    job.start()
+    job.wait()
+    assert failures and "unknown export format" in failures[0]
 
 
 def test_default_export_name_follows_the_story(window, tmp_path, monkeypatch, settings):

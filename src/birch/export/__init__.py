@@ -8,10 +8,11 @@ from pathlib import Path
 from PySide6.QtGui import QFont, QTextDocument
 
 from birch.export.docx_writer import write_docx
+from birch.export.pdf_writer import Progress, write_pdf
 from birch.export.prepare import export_document
-from birch.export.writers import ExportError, write_markdown, write_odt, write_pdf
+from birch.export.writers import ExportError, write_markdown, write_odt
 
-__all__ = ["ExportError", "ExportFormat", "FORMATS", "export_manuscript", "format_by_key"]
+__all__ = ["ExportError", "ExportFormat", "FORMATS", "export_manuscript", "format_by_key", "with_extension"]
 
 
 @dataclass(frozen=True)
@@ -48,18 +49,18 @@ def with_extension(path: str | Path, export_format: ExportFormat) -> Path:
 
 
 def export_manuscript(source: QTextDocument, path: str | Path, key: str, *, font: QFont,
-                      delimiter_style: str, title: str) -> Path:
+                      delimiter_style: str, title: str, progress: Progress | None = None) -> Path:
     """Writes the manuscript and returns the path actually written. Raises ExportError."""
     export_format = format_by_key(key)
     path = with_extension(path, export_format).resolve()
     document = export_document(source, font, delimiter_style)
     document.setMetaInformation(QTextDocument.MetaInformation.DocumentTitle, title)
     if key == "pdf":
-        write_pdf(document, path, title)
+        write_pdf(document, path, title, progress)
     elif key == "odt":
         write_odt(document, path, title)
     elif key == "docx":
-        write_docx(document, path, title, font)
+        write_docx(document, path, title, font, progress)
     else:
         write_markdown(document, path, title)
     return path

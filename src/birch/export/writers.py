@@ -1,4 +1,4 @@
-"""PDF, ODT and Markdown writers, all built on Qt. DOCX lives in docx_writer.py."""
+"""ODT and Markdown writers, built on Qt. PDF and DOCX have their own modules."""
 
 from __future__ import annotations
 
@@ -9,14 +9,10 @@ import zipfile
 from io import BytesIO
 from pathlib import Path
 
-from PySide6.QtCore import QLocale, QMarginsF
-from PySide6.QtGui import QPageLayout, QPageSize, QPdfWriter, QTextDocument, QTextDocumentWriter
+from PySide6.QtGui import QTextDocument, QTextDocumentWriter
 
-from birch import APP_NAME, __version__
 from birch.export.prepare import blocks
 
-PAGE_MARGIN_MM = 25.0
-PRINT_FRAME_MARGIN_MM = 20.0  # QTextDocument.print() adds 2 cm of its own (it holds the page number)
 TEXT_NS = "urn:oasis:names:tc:opendocument:xmlns:text:1.0"
 NAMESPACE_DECLARATION = re.compile(rb'xmlns:([\w.-]+)="([^"]+)"')
 
@@ -25,33 +21,12 @@ class ExportError(Exception):
     """Shown to the user as is."""
 
 
-def page_size() -> QPageSize:
-    if QLocale().measurementSystem() == QLocale.MeasurementSystem.ImperialUSSystem:
-        return QPageSize(QPageSize.PageSizeId.Letter)
-    return QPageSize(QPageSize.PageSizeId.A4)
-
-
 def check_writable(path: Path) -> None:
     try:
         with open(path, "ab"):
             pass
     except OSError as error:
         raise ExportError(f"Cannot write {path}: {error.strerror or error}") from error
-
-
-def write_pdf(document: QTextDocument, path: Path, title: str) -> None:
-    check_writable(path)
-    writer = QPdfWriter(str(path))
-    writer.setTitle(title)
-    writer.setCreator(f"{APP_NAME} {__version__}")
-    writer.setPageSize(page_size())
-    side = PAGE_MARGIN_MM - PRINT_FRAME_MARGIN_MM
-    margins = QMarginsF(side, side, side, side)
-    writer.setPageMargins(margins, QPageLayout.Unit.Millimeter)
-    document.print_(writer)  # also numbers the pages
-    del writer  # the file is finished when the writer goes away
-    if not path.exists() or path.stat().st_size == 0:
-        raise ExportError(f"Cannot write {path}")
 
 
 def write_markdown(document: QTextDocument, path: Path, title: str) -> None:

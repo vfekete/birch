@@ -16,8 +16,16 @@ def parse_arguments(argv: list[str]) -> argparse.Namespace:
     return parser.parse_known_args(argv)[0]
 
 
+WORKER_FLAG = "--export-worker"  # Birch started by itself to export in the background
+
+
 def main(argv: list[str] | None = None) -> int:
-    arguments = parse_arguments(sys.argv[1:] if argv is None else argv)
+    argv = sys.argv[1:] if argv is None else argv
+    if len(argv) == 2 and argv[0] == WORKER_FLAG:
+        from birch.export.process import run_worker
+
+        return run_worker(argv[1])
+    arguments = parse_arguments(argv)
 
     launch_bundled_splash(is_compiled="__compiled__" in globals())
     splash = SplashClient.connect_from_env()

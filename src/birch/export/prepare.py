@@ -16,7 +16,7 @@ from PySide6.QtGui import QFont, QTextBlock, QTextBlockFormat, QTextCharFormat, 
 from birch.ui.editor.chapters import is_chapter_heading
 from birch.ui.editor.ornaments import DELIMITER_TEXT, LINE, SCENE_BREAK_TEXT
 
-HEADING_SCALE = {1: 1.8, 2: 1.4, 3: 1.2}
+HEADING_SCALE = {1: 2.0, 2: 1.5, 3: 1.2}  # what Qt makes of the editor's size adjustment +3, +2, +1
 # Margins in px (Qt's unit for block margins; 1 px = 0.75 pt).
 DELIMITER_MARGIN_TOP, DELIMITER_MARGIN_BOTTOM = 36.0, 24.0
 SCENE_BREAK_MARGIN = 16.0

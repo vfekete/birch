@@ -1,26 +1,33 @@
-"""Page view: page size, margins and the painting shared by the editor and the page grid.
+"""Page view: page size, page breaks, and the painting shared by the editor and the page view.
 
-In page view the manuscript document is paginated (QTextDocument.setPageSize):
-page i covers document y from i * height to (i + 1) * height, and the layout
-keeps every line inside the page's margins. Pages are drawn behind the text;
-the gap between two pages is painted over the bottom and top margins, so the
-gap costs no text space (docs/comments-details.md [9]).
+The document is never paginated by Qt (that makes every keystroke re-flow
+all following pages). It stays one continuous column with the width of a
+page's text area, laid out once at print resolution (when it fits, see
+layout_dpi_for) so line breaks match the PDF. The Paginator cuts that
+column into pages at line boundaries, lazily and in small steps, and the
+page view paints each page's slice of the column scaled by the zoom.
+Zooming therefore never re-lays out the text, and a page holds the same
+text at every zoom (docs/comments-details.md [9]).
 """
 
 from __future__ import annotations
 
-import math
+import bisect
+import time
 from dataclasses import dataclass
 
-from PySide6.QtCore import QLocale, QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPageSize, QPalette, QPen, QTextDocument
+from PySide6.QtCore import QLocale, QObject, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QImage, QPageSize, QPainter, QPalette, QPen, QTextBlock, QTextDocument
 
 from birch.ui.editor.chapters import CHAPTER_HEADING_LEVEL
 from birch.ui.editor.ornaments import DELIMITER_TEXT, LINE
 
 PAGE_MARGIN_MM = 25.0
-PAGE_GAP = 20.0  # px at 100 % zoom
 MM_PER_INCH = 25.4
+PRINT_LAYOUT_DPI = 300  # line breaks then match the PDF; screen metrics give about 7 % wider text
+QT_LAYOUT_LIMIT = 8_388_608  # Qt can't place text lower than 2**23 px in one document
+CHARACTERS_PER_PAGE_AT_12PT = 1500  # a low guess, so the estimate errs on the safe side
+BACKGROUND_SLICE_S = 0.008  # page breaks computed per event-loop turn in the background
 
 
 def page_size() -> QPageSize:
@@ -32,40 +39,208 @@ def page_size() -> QPageSize:
 
 @dataclass(frozen=True)
 class PageGeometry:
-    """Sizes in screen pixels at the current zoom."""
+    """A page in pixels of the layout resolution (dpi)."""
 
     width: int
     height: int
     margin: float
-    gap: float
+    dpi: float = 96.0
 
-    def page_at(self, y: float) -> int:
-        return max(0, int(y // self.height))
+    @property
+    def text_width(self) -> float:
+        return self.width - 2 * self.margin
 
-    def page_top(self, index: int) -> float:
-        return index * self.height
-
-    def visible_page_rect(self, index: int) -> QRectF:
-        """The page as drawn in document coordinates: its full height minus half a gap at each end."""
-        top = self.page_top(index) + self.gap / 2
-        return QRectF(0, top, self.width, self.height - self.gap)
+    @property
+    def text_height(self) -> float:
+        return self.height - 2 * self.margin
 
 
-def page_geometry(dpi: float, zoom_percent: int, size: QPageSize | None = None) -> PageGeometry:
-    """Scales with zoom exactly like the font, so line breaks don't change when zooming."""
+def page_geometry(dpi: float, size: QPageSize | None = None) -> PageGeometry:
     size = size or page_size()
     millimetres = size.size(QPageSize.Unit.Millimeter)
-    pixels_per_mm = dpi / MM_PER_INCH * zoom_percent / 100
+    pixels_per_mm = dpi / MM_PER_INCH
     return PageGeometry(
         width=round(millimetres.width() * pixels_per_mm),
         height=round(millimetres.height() * pixels_per_mm),
         margin=PAGE_MARGIN_MM * pixels_per_mm,
-        gap=PAGE_GAP * zoom_percent / 100,
+        dpi=dpi,
     )
 
 
-def page_count(document: QTextDocument, geometry: PageGeometry) -> int:
-    return max(1, math.ceil(document.size().height() / geometry.height - 0.001))
+def layout_dpi_for(characters: int, font_size: float, screen_dpi: float, size: QPageSize | None = None) -> float:
+    """Print resolution when the whole manuscript fits under Qt's layout limit at it, else the screen's."""
+    text_height_inches = page_geometry(1.0, size).text_height
+    pages = characters / (CHARACTERS_PER_PAGE_AT_12PT * (12 / max(font_size, 1.0)) ** 2)
+    if (pages + 1) * text_height_inches * PRINT_LAYOUT_DPI < QT_LAYOUT_LIMIT * 0.9:
+        return float(PRINT_LAYOUT_DPI)
+    return float(screen_dpi)
+
+
+def layout_device(dpi: float) -> QImage:
+    """A paint device whose only job is to tell the text layout which resolution to use."""
+    device = QImage(4, 4, QImage.Format.Format_RGB32)
+    dots_per_meter = round(dpi / 0.0254)
+    device.setDotsPerMeterX(dots_per_meter)
+    device.setDotsPerMeterY(dots_per_meter)
+    return device
+
+
+class Paginator(QObject):
+    """Page breaks of a continuously laid out document: page k shows document y in [starts[k], end(k)).
+
+    Breaks are computed only as far as someone asks (extend_to_*), the rest in
+    small background steps. An edit invalidates breaks from the page holding
+    the edited block onwards; earlier pages can't change.
+    """
+
+    changed = Signal()  # pages were added, dropped or the count became final
+
+    def __init__(self, document: QTextDocument, text_height: float, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self.document = document
+        self.text_height = text_height
+        self.starts: list[float] = [0.0]
+        self._start_blocks: list[int] = [0]  # block number holding each page's first line
+        self._block = document.begin()
+        self._page_top = 0.0
+        self._end_y = 0.0
+        self.complete = False
+        self._dirty_from: int | None = None
+        self.enabled = False
+        self._background = QTimer(self)
+        self._background.setInterval(0)
+        self._background.timeout.connect(self._background_step)
+        document.documentLayout()  # contentsChange needs a layout
+        document.contentsChange.connect(self._contents_change)
+
+    def set_enabled(self, enabled: bool) -> None:
+        self.enabled = enabled
+        if enabled:
+            self.reset()
+        else:
+            self._background.stop()
+
+    def reset(self, text_height: float | None = None) -> None:
+        """Forget every break (after a font, width or whole-document change)."""
+        if text_height is not None:
+            self.text_height = text_height
+        self.starts, self._start_blocks = [0.0], [0]
+        self._block = self.document.begin()
+        self._page_top = 0.0
+        self._dirty_from = None
+        self.complete = False
+        self._schedule()
+        self.changed.emit()
+
+    # --- queries ---------------------------------------------------------
+
+    def page_count(self) -> int:
+        return len(self.starts)
+
+    def estimated_page_count(self) -> int:
+        if self.complete or not self._block.isValid():
+            return len(self.starts)
+        done = max(1, self._block.blockNumber())
+        return max(len(self.starts), round(len(self.starts) * self.document.blockCount() / done))
+
+    def page_end(self, index: int) -> float:
+        if index + 1 < len(self.starts):
+            return self.starts[index + 1]
+        return self._end_y if self.complete else self.starts[index] + self.text_height
+
+    def page_of_y(self, y: float) -> int:
+        self.extend_to_y(y)
+        return max(0, bisect.bisect_right(self.starts, y) - 1)
+
+    def estimated_height(self) -> float:
+        """Height of the whole column; an estimate until every break is known."""
+        if self.complete:
+            return self._end_y
+        return self.estimated_page_count() * self.text_height
+
+    # --- computing breaks ----------------------------------------------------
+
+    def extend_to_page(self, index: int) -> None:
+        self._extend(lambda: len(self.starts) > index + 1)
+
+    def extend_to_y(self, y: float) -> None:
+        self._extend(lambda: self.starts[-1] > y)
+
+    def extend_all(self) -> None:
+        self._extend(lambda: False)
+
+    def _extend(self, enough, deadline: float | None = None) -> None:
+        self._apply_dirty()
+        if self.complete or enough():
+            return
+        layout = self.document.documentLayout()
+        limit = self.text_height
+        block, page_top = self._block, self._page_top
+        before = len(self.starts)
+        while block.isValid():
+            if enough() or (deadline is not None and time.perf_counter() > deadline):
+                break
+            rect = layout.blockBoundingRect(block)
+            if rect.bottom() > page_top + limit:  # only blocks that cross the page bottom are looked into
+                text_layout = block.layout()
+                for line_index in range(text_layout.lineCount()):
+                    line = text_layout.lineAt(line_index)
+                    top = rect.top() + line.y()
+                    if top + line.height() > page_top + limit and top > page_top:
+                        page_top = top
+                        self.starts.append(top)
+                        self._start_blocks.append(block.blockNumber())
+            self._end_y = rect.bottom()
+            block = block.next()
+        self._block, self._page_top = block, page_top
+        if not block.isValid() and not self.complete:
+            self.complete = True
+            self.changed.emit()
+        elif len(self.starts) != before:
+            self.changed.emit()
+
+    def _contents_change(self, position: int, removed: int, added: int) -> None:
+        if not self.enabled:
+            return
+        # The layout isn't updated yet when Qt sends this; remember and recompute later.
+        self._dirty_from = position if self._dirty_from is None else min(self._dirty_from, position)
+        self._schedule()
+
+    def _apply_dirty(self) -> None:
+        if self._dirty_from is None:
+            return
+        block = self.document.findBlock(self._dirty_from)
+        self._dirty_from = None
+        if not block.isValid():
+            block = self.document.lastBlock()
+        # Text above the edited block didn't move, so its top is still valid.
+        top = self.document.documentLayout().blockBoundingRect(block).top()
+        page = max(0, bisect.bisect_right(self.starts, top) - 1)
+        # An edit past the point where computing stopped leaves every known break alone.
+        unvisited = (not self.complete and self._block.isValid()
+                     and block.blockNumber() >= self._block.blockNumber())
+        if not unvisited:
+            del self.starts[page + 1:]
+            del self._start_blocks[page + 1:]
+            self._block = self.document.findBlockByNumber(self._start_blocks[page])
+            self._page_top = self.starts[page]
+            self.complete = False
+            self.changed.emit()
+
+    def _schedule(self) -> None:
+        if self.enabled and not self._background.isActive():
+            self._background.start()
+
+    def _background_step(self) -> None:
+        if not self.enabled:
+            self._background.stop()
+            return
+        self._extend(lambda: False, deadline=time.perf_counter() + BACKGROUND_SLICE_S)
+        if self.complete and self._dirty_from is None:
+            self._background.stop()
+
+
+# --- painting ------------------------------------------------------------------
 
 
 def desk_color(palette: QPalette) -> QColor:
@@ -79,7 +254,7 @@ def paint_page(painter: QPainter, rect: QRectF, number: int, palette: QPalette, 
     painter.fillRect(rect, palette.color(QPalette.ColorRole.Base))
     edge = QColor(palette.color(QPalette.ColorRole.Text))
     edge.setAlphaF(0.18)
-    painter.setPen(QPen(edge, 1))
+    painter.setPen(QPen(edge, 0))
     painter.drawRect(rect)
     number_color = QColor(palette.color(QPalette.ColorRole.Text))
     number_color.setAlphaF(0.45)
@@ -92,12 +267,12 @@ def paint_page(painter: QPainter, rect: QRectF, number: int, palette: QPalette, 
 
 
 def paint_delimiters(painter: QPainter, document: QTextDocument, style: str, clip: QRectF,
-                     color: QColor, font: QFont, page_height: float | None = None) -> None:
+                     color: QColor, font: QFont, page_range: tuple[float, float] | None = None) -> None:
     """Draws the chapter ornaments that fall into clip (document coordinates).
 
-    page_height (page view): a chapter pushed to a new page gets no ornament, because Qt
-    leaves the heading's top margin at the bottom of the previous page; the page break
-    separates the chapters already.
+    page_range (page view): an ornament that doesn't fit completely on the page
+    is skipped. That happens when a chapter starts at the top of a page; the
+    page break separates the chapters already.
     """
     if style not in DELIMITER_TEXT and style != LINE:
         return
@@ -105,8 +280,8 @@ def paint_delimiters(painter: QPainter, document: QTextDocument, style: str, cli
     ornament_color = QColor(color)
     ornament_color.setAlphaF(0.55)
     painter.setPen(QPen(ornament_color, 1.2))
-    position = layout.hitTest(QPointF(max(clip.left(), 0.0) + 1, clip.top()), Qt.HitTestAccuracy.FuzzyHit)
-    block = document.findBlock(position) if position >= 0 else document.begin()
+    position = layout.hitTest(QPointF(1, clip.top()), Qt.HitTestAccuracy.FuzzyHit)
+    block: QTextBlock = document.findBlock(position) if position >= 0 else document.begin()
     if block.previous().isValid():
         block = block.previous()  # its margin may reach into the clip
     while block.isValid():
@@ -118,16 +293,10 @@ def paint_delimiters(painter: QPainter, document: QTextDocument, style: str, cli
             # The block rect starts below its top margin; the ornament sits in that margin.
             margin = max(block.blockFormat().topMargin(), 24.0)
             area = QRectF(rect.left(), rect.top() - margin, rect.width(), margin)
-            if area.intersects(clip) and not _pushed_to_next_page(block, area, page_height):
+            on_page = page_range is None or (area.top() >= page_range[0] and area.bottom() <= page_range[1])
+            if area.intersects(clip) and on_page:
                 _paint_delimiter(painter, area, style, font)
         block = block.next()
-
-
-def _pushed_to_next_page(block, area: QRectF, page_height: float | None) -> bool:
-    if not page_height or block.layout().lineCount() == 0:
-        return False
-    first_line_top = area.bottom() + block.layout().lineAt(0).y()
-    return int(area.top() // page_height) != int(first_line_top // page_height)
 
 
 def _paint_delimiter(painter: QPainter, area: QRectF, style: str, font: QFont) -> None:

@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTime, QTimer
+from PySide6.QtCore import QLocale, Qt, QTime, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QKeySequence, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
@@ -23,11 +23,14 @@ from PySide6.QtWidgets import (
 
 from birch import APP_AUTHOR, APP_NAME, __version__
 from birch.document import StoryDocument
-from birch.export import FORMATS, ExportError, export_manuscript, format_by_key
+from birch.export import FORMATS, ExportError, format_by_key, with_extension
+from birch.export.process import ExportProcess
+from birch.export.writers import check_writable
 from birch.ui.editor.chapters_view import ChaptersView
 from birch.storage.birch_file import FILE_EXTENSION, BirchFileError
 from birch.settings import THEME_DARK, THEME_LIGHT, THEME_SYSTEM, Settings
 from birch.ui.settings_dialog import SettingsDialog
+from birch.ui.tasks import Waiter
 from birch.ui.theme import THEME_LABELS, apply_theme, is_dark
 
 SECTION_LIST_SIDE_PADDING = 10
@@ -98,10 +101,12 @@ class MainWindow(QMainWindow):
 
         self._create_menus()
         self.statusBar().showMessage(f"{APP_NAME} {__version__}")
+        self.page_count_label = QLabel()
+        self.statusBar().addPermanentWidget(self.page_count_label)
         self.word_count_label = QLabel()
         self.statusBar().addPermanentWidget(self.word_count_label)
-        self.chapters_view.word_count_changed.connect(
-            lambda words: self.word_count_label.setText(f"{words} words"))
+        self.chapters_view.word_count_changed.connect(self._show_word_count)
+        self.chapters_view.page_count_changed.connect(self._show_page_count)
         self.chapters_view.refresh_chapters()
 
         self._loading_story = False
@@ -242,19 +247,32 @@ class MainWindow(QMainWindow):
     def _load_story_into_views(self) -> None:
         story = self.document.story
         self._loading_story = True
-        self.manuscript_editor.setHtml(story.manuscript_html)
-        self.manuscript_editor.normalize_headings()
-        self.manuscript_editor.document().clearUndoRedoStacks()
         zoom = story.document_settings.get(ZOOM_SETTING, 100)
-        self.manuscript_editor.set_zoom(zoom if isinstance(zoom, int) else 100)
-        cursor = self.manuscript_editor.textCursor()
         position = story.document_settings.get(CURSOR_SETTING, 0)
-        if isinstance(position, int):
-            cursor.setPosition(min(max(position, 0), self.manuscript_editor.document().characterCount() - 1))
-            self.manuscript_editor.setTextCursor(cursor)
+        self.chapters_view.load_manuscript(
+            story.manuscript_html, zoom if isinstance(zoom, int) else 100,
+            position if isinstance(position, int) else 0,
+            on_finished=self._story_loaded, on_cancelled=self._story_load_cancelled)
+
+    def _story_loaded(self) -> None:
         self.manuscript_editor.document().setModified(False)
         self._loading_story = False
-        self.chapters_view.refresh_chapters()
+
+    def _story_load_cancelled(self) -> None:
+        self._loading_story = False
+        name = self.document.display_name
+        self.document.new()
+        self.statusBar().showMessage(f"Opening {name} was cancelled", 5000)
+
+    def _show_word_count(self, words: int) -> None:
+        if words < 0:
+            self.word_count_label.setText("counting words…")
+        else:
+            self.word_count_label.setText(f"{QLocale().toString(words)} words")
+
+    def _show_page_count(self, pages: int, final: bool) -> None:
+        text = QLocale().toString(pages)
+        self.page_count_label.setText(f"{text} pages" if final else f"about {text} pages…")
 
     def _store_views_into_story(self) -> None:
         story = self.document.story
@@ -359,23 +377,35 @@ class MainWindow(QMainWindow):
             self.open_path(path)
 
     def export_story(self, key: str) -> bool:
-        """Exports the manuscript (not the boards); the story itself stays as it is."""
+        """Exports the manuscript (not the boards) in the background; the story itself stays as it is.
+        False if nothing was started (cancelled dialog, unwritable target)."""
         path = self.ask_export_path(key)
         if not path:
             return False
+        export_format = format_by_key(key)
+        target = with_extension(path, export_format).resolve()
         try:
-            written = export_manuscript(
-                self.manuscript_editor.document(), path, key,
-                font=self.settings.editor_font,
-                delimiter_style=self.settings.delimiter_style,
-                title=self.story_title(),
-            )
+            check_writable(target)
         except ExportError as error:
             QMessageBox.critical(self, "Cannot export", str(error))
             return False
+        font = self.settings.editor_font
+        self.export_job = ExportProcess(
+            self.manuscript_editor.toHtml(), key, target, font.family(), font.pointSizeF(),
+            self.settings.delimiter_style, self.story_title(),
+            self.manuscript_editor.document().defaultStyleSheet(), self)
+        self.export_job.finished.connect(self._export_finished)
+        self.export_job.failed.connect(lambda message: QMessageBox.critical(self, "Cannot export", message))
+        self.export_job.cancelled.connect(lambda: self.statusBar().showMessage("Export cancelled", 4000))
+        waiter = Waiter(self, f"Exporting {export_format.label}…", self.export_job)
+        self.export_job.start()
+        waiter.arm()
+        self.statusBar().showMessage(f"Exporting to {target}…")
+        return True
+
+    def _export_finished(self, written: Path) -> None:
         self.settings.last_export_directory = str(written.parent)
         self.statusBar().showMessage(f"Exported to {written}", 5000)
-        return True
 
     def story_title(self) -> str:
         if self.document.story.title:
@@ -413,6 +443,7 @@ class MainWindow(QMainWindow):
         self.chapters_view.set_delimiter_style(self.settings.delimiter_style)
         self.chapters_view.set_page_options(
             self.settings.page_view, self.settings.scroll_by_page, self.settings.pages_side_by_side)
+        self.page_count_label.setVisible(self.settings.page_view)
         if self.settings.autosave_enabled:
             self.autosave_timer.start(self.settings.autosave_minutes * 60 * 1000)
         else:
