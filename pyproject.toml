@@ -1,12 +1,13 @@
 [project]
 name = "birch"
-version = "0.5.0"
+version = "0.6.0"
 description = "Story-writing editor: manuscript, characters, places, events and timelines in one file"
 requires-python = ">=3.12,<3.14"
 license = "MIT"
 dependencies = [
     "pyside6>=6.8",
     "python-docx>=1.2.0",
+    "spylls>=0.1.7",
 ]
 
 [dependency-groups]

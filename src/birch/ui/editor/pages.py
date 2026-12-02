@@ -175,6 +175,12 @@ class Paginator(QObject):
     def extend_to_y(self, y: float) -> None:
         self._extend(lambda: self.starts[-1] > y)
 
+    def extend_steps(self, y: float, slice_seconds: float = BACKGROUND_SLICE_S):
+        """Breaks down to y, a slice at a time (for a Task), so a deep jump never paginates in one go."""
+        while not self.complete and self.starts[-1] <= y:
+            self._extend(lambda: self.starts[-1] > y, deadline=time.perf_counter() + slice_seconds)
+            yield (min(int(self.starts[-1]), int(y)), max(1, int(y)))
+
     def extend_all(self) -> None:
         self._extend(lambda: False)
 

@@ -24,6 +24,12 @@ KEY_DELIMITER_STYLE = "editor/chapter_delimiter"
 KEY_PAGE_VIEW = "editor/page_view"
 KEY_SCROLL_BY_PAGE = "editor/scroll_by_page"
 KEY_PAGES_SIDE_BY_SIDE = "editor/pages_side_by_side"
+KEY_SPELLING_LANGUAGE = "spelling/language"
+KEY_TRANSLATE_SERVICE = "translate/service"
+KEY_TRANSLATE_SERVER = "translate/server_url"
+KEY_TRANSLATE_KEY = "translate/api_key"
+KEY_TRANSLATE_TARGET = "translate/target"
+KEY_TRANSLATE_NOTICE = "translate/notice_accepted"
 KEY_AUTOSAVE_ENABLED = "files/autosave_enabled"
 KEY_AUTOSAVE_MINUTES = "files/autosave_minutes"
 KEY_RECENT_FILES = "files/recent"
@@ -100,6 +106,58 @@ class Settings(QObject):
     @pages_side_by_side.setter
     def pages_side_by_side(self, enabled: bool) -> None:
         self._set(KEY_PAGES_SIDE_BY_SIDE, bool(enabled))
+
+    @property
+    def spelling_language(self) -> str:
+        """Spelling language for new stories: the one picked last ("" = off)."""
+        return self._store.value(KEY_SPELLING_LANGUAGE, "", type=str)
+
+    @spelling_language.setter
+    def spelling_language(self, code: str) -> None:
+        self._store.setValue(KEY_SPELLING_LANGUAGE, code)
+
+    @property
+    def translate_service(self) -> str:
+        from birch.services.translate import MYMEMORY, SERVICES
+
+        service = self._store.value(KEY_TRANSLATE_SERVICE, MYMEMORY, type=str)
+        return service if service in SERVICES else MYMEMORY
+
+    @translate_service.setter
+    def translate_service(self, service: str) -> None:
+        self._set(KEY_TRANSLATE_SERVICE, service)
+
+    @property
+    def translate_server_url(self) -> str:
+        return self._store.value(KEY_TRANSLATE_SERVER, "", type=str)
+
+    @translate_server_url.setter
+    def translate_server_url(self, url: str) -> None:
+        self._set(KEY_TRANSLATE_SERVER, url.strip())
+
+    @property
+    def translate_api_key(self) -> str:
+        return self._store.value(KEY_TRANSLATE_KEY, "", type=str)
+
+    @translate_api_key.setter
+    def translate_api_key(self, key: str) -> None:
+        self._set(KEY_TRANSLATE_KEY, key.strip())
+
+    @property
+    def translate_target(self) -> str:
+        return self._store.value(KEY_TRANSLATE_TARGET, "en", type=str)
+
+    @translate_target.setter
+    def translate_target(self, code: str) -> None:
+        self._set(KEY_TRANSLATE_TARGET, code)
+
+    @property
+    def translation_notice_accepted(self) -> bool:
+        return self._store.value(KEY_TRANSLATE_NOTICE, False, type=bool)
+
+    @translation_notice_accepted.setter
+    def translation_notice_accepted(self, accepted: bool) -> None:
+        self._store.setValue(KEY_TRANSLATE_NOTICE, bool(accepted))
 
     @property
     def autosave_enabled(self) -> bool:

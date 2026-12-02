@@ -375,6 +375,9 @@ def test_word_count_uses_locale_grouping(window):
         assert window.word_count_label.text() == "1 234 567 words"
         window._show_page_count(8393, False)
         assert window.page_count_label.text() == "about 8 393 pages…"
+        window._show_page_count(1, True)
+        window._show_word_count(1)
+        assert window.page_count_label.text() == "1 page" and window.word_count_label.text() == "1 word"
     finally:
         QLocale.setDefault(QLocale.system())
 

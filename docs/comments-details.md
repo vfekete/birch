@@ -306,3 +306,42 @@ after 2,637, at 96 dpi after 8,241, always about 8.7 million printer dots.
   high zoom or in a narrow window is taller than the limit. Birch says so
   in the status bar instead of drawing the end in the wrong place.
   Showing such texts completely would need one document per chapter.
+
+## src/birch/ui/editor/spelling.py, src/birch/services/spellcheck.py
+
+### [13] Spellchecking that never blocks typing
+
+spylls (pure-Python Hunspell) measured on this machine: the Slovak
+dictionary takes 1.4 s to load, a lookup up to 0.8 ms, suggestions about
+1.5 s per word; English is roughly ten times faster. Checking a whole
+manuscript of millions of words would take many minutes, so:
+
+- Only what is painted gets checked. The draft editor and the page view
+  ask `Spelling.spans(paragraph text)` while painting; an unknown paragraph
+  is queued and checked in 15 ms slices, then the views repaint. Results
+  are cached by paragraph text (and per word), so an edit just makes a new
+  text, and scrolling back costs nothing.
+- The underlines are painted over the text, not set as formats: Qt's
+  `QSyntaxHighlighter` re-highlights every paragraph when it starts, and
+  formats would change the document's layout.
+- Loading a dictionary and finding suggestions run in Python threads.
+  Unlike the Qt calls in [11], spylls is Python code, so a thread can
+  share the GIL. Three things were needed to make that true in practice
+  (each found by sampling the UI thread with `faulthandler` while opening
+  a 3.6-million-word story with the Slovak dictionary):
+  - *Convoy effect*: the UI thread gives up the GIL in every Qt call and
+    then waits up to the switch interval (5 ms) to get it back while the
+    loader runs. Thousands of short calls (the paginator asks Qt where
+    each paragraph is) added up to a 1 s freeze. spylls' line reader now
+    sleeps for 0 s every 200 lines, and the switch interval is 1 ms while
+    spylls works in a thread.
+  - *Garbage collection*: a dictionary is hundreds of thousands of objects;
+    every full collection walked them again (up to 170 ms, growing).
+    Collection is paused while a dictionary loads, and the loaded objects
+    are frozen (`gc.freeze()`); before loading another language they are
+    unfrozen so the old one can be freed.
+  - `emit` from a thread whose receiver was deleted (window closed during
+    a suggestion) raises; it's caught, since nobody needs the answer.
+- Measuring this, note that `QTest.qWait()` keeps the GIL: a Python
+  thread makes no progress inside it. The application's own event loop,
+  `QEventLoop.exec()` and `QMenu.exec()` release it.

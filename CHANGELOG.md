@@ -2,6 +2,34 @@
 
 Follows [semantic versioning](https://semver.org).
 
+## 0.6.0 — Spellcheck and translation
+- Spellchecking with a red wavy underline, in the draft view and in page
+  view. Tools → Spelling language: English (US, UK), Slovak, Czech,
+  German, French, Spanish, or Off. The language is saved with the story;
+  new stories start with the one picked last.
+- A missing dictionary is downloaded on request (asks first, a few MB,
+  from the LibreOffice dictionary collection) into Birch's own data
+  folder, with progress and Cancel.
+- Right-click a marked word: suggestions (they appear in the menu as soon
+  as they are found), "Add to the dictionary" (your personal word list,
+  kept for all languages) and "Ignore" (until Birch closes).
+- Words in e-mail and web addresses aren't marked; curly apostrophes are
+  understood.
+- Only the paragraphs on screen are checked, a little at a time, so long
+  manuscripts stay responsive (tested with 3.6 million words in Slovak).
+- Translate selection (Edit menu, right-click, Ctrl+Shift+T): a window
+  with the translation, Copy and Replace selection, and the languages to
+  change. Uses MyMemory (free, no account) or your own LibreTranslate
+  server (Settings → Translate with, server address, API key, translate
+  into). Only the selected text is sent; the first time Birch says where
+  it goes and asks. Long selections are sent in pieces of at most 500
+  bytes (MyMemory's limit). The free MyMemory limit is about 5,000
+  characters a day; Birch says when it's used up.
+- Status bar: the spelling language; "1 page" / "1 word" in singular.
+- Opening a long story pauses the window less (at most about 0.2 s with
+  3.6 million words, also in page view).
+- New dependency: `spylls`.
+
 ## 0.5.0 — Page layout
 - Page view (View → Page view, toolbar "Page view", Ctrl+Shift+P): the
   manuscript on A4 pages (Letter in US locales) with 25 mm margins, gaps

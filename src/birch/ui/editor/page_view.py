@@ -30,6 +30,7 @@ from PySide6.QtWidgets import QAbstractScrollArea, QApplication, QWidget
 
 from birch.ui.editor.manuscript_editor import ManuscriptEditor, WheelNotches
 from birch.ui.editor.pages import PageGeometry, Paginator, desk_color, paint_delimiters, paint_page
+from birch.ui.editor.spelling import paint_misspellings
 
 CARET_WIDTH = 1.5
 GAP = 16  # screen pixels between pages, at any zoom
@@ -278,6 +279,7 @@ class PageView(QAbstractScrollArea):
             layout.draw(painter, context)
             paint_delimiters(painter, self.document, self.editor.delimiter_style, clip, text_color, font,
                              (start, end))
+            paint_misspellings(painter, self.document, clip, self.editor.spelling, zoom)
             painter.restore()
         if self.hasFocus() and self._caret_on and not self.editor.textCursor().hasSelection():
             painter.fillRect(self.cursor_rect(), text_color)
@@ -308,7 +310,9 @@ class PageView(QAbstractScrollArea):
         self.viewport().update()
 
     def _cursor_moved(self) -> None:
-        if self.isVisible():
+        # Disabled while a story loads: every appended chunk moves the cursor, and following it
+        # would paginate down to the end of the text over and over.
+        if self.isVisible() and self.isEnabled():
             self.ensure_cursor_visible()
             self._restart_caret()
 
@@ -399,6 +403,10 @@ class PageView(QAbstractScrollArea):
         self.editor.setTextCursor(cursor)
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:
+        position = self.position_at(QPointF(event.pos()))
+        if self.editor.context_menu_hook is not None:
+            self.editor.context_menu_hook(position, event.globalPos())
+            return
         menu = self.editor.createStandardContextMenu()
         menu.exec(event.globalPos())
         menu.deleteLater()

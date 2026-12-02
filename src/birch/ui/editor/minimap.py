@@ -137,6 +137,9 @@ class Minimap(QWidget):
         painter = QPainter(self)
         palette = self.palette()
         painter.fillRect(self.rect(), palette.color(palette.ColorRole.Base))
+        if not self.isEnabled():  # while a story loads: the text is still arriving
+            painter.end()
+            return
         scale, offset = self.scale(), self.offset()
         painter.save()
         painter.translate(0, -offset)

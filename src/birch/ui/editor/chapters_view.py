@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
     QHBoxLayout,
+    QMenu,
     QSplitter,
     QStackedWidget,
     QToolBar,
@@ -25,6 +26,7 @@ from birch.ui.editor.ornaments import DEFAULT_DELIMITER_STYLE
 from birch.ui.editor.page_view import PageView
 from birch.ui.editor.pages import QT_LAYOUT_LIMIT, frame_inset, layout_device, layout_dpi_for, page_geometry
 from birch.ui.editor.search_panel import SearchPanel
+from birch.ui.editor.spelling import Spelling
 from birch.ui.tasks import Steps, Task, run_with_waiter
 
 __all__ = ["ChaptersView", "count_words"]
@@ -53,6 +55,7 @@ class ChaptersView(QWidget):
     word_count_changed = Signal(int)
     page_count_changed = Signal(int, bool)  # pages, final (False while still counting)
     page_view_toggled = Signal(bool)  # the window stores it in Settings
+    translate_requested = Signal()  # the window asks about privacy and shows the result
     message = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -124,6 +127,12 @@ class ChaptersView(QWidget):
         self.editor.cursorPositionChanged.connect(self._update_current_chapter)
         self.editor.cursorPositionChanged.connect(self._update_format_state)
         self.editor.before_long_jump = self._before_long_jump
+        self.spelling = Spelling(self)
+        self.editor.spelling = self.spelling
+        self.editor.context_menu_hook = self.show_context_menu
+        self.spelling.changed.connect(self.editor.viewport().update)
+        self.spelling.changed.connect(self.page_view.viewport().update)
+        self.editor.copyAvailable.connect(self.actions["translate"].setEnabled)
         self.editor.layout_about_to_change.connect(self._layout_about_to_change)
         self.editor.layout_changed.connect(self._layout_changed)
         self.page_view.paginator.changed.connect(self._pages_changed)
@@ -185,6 +194,8 @@ class ChaptersView(QWidget):
         self._action("zoom_in", "Zoom &in", lambda: self.zoom_by(1), keys.ZoomIn)
         self._action("zoom_out", "Zoom &out", lambda: self.zoom_by(-1), keys.ZoomOut)
         self._action("zoom_reset", "&Reset zoom", editor.reset_zoom, "Ctrl+0")
+        self._action("translate", "&Translate selection…", lambda: self.translate_requested.emit(),
+                     "Ctrl+Shift+T", tooltip="Translate the selected text (sends only that text)").setEnabled(False)
         self._action("page_view", "&Page view", lambda checked: self.page_view_toggled.emit(checked),
                      "Ctrl+Shift+P", checkable=True,
                      tooltip="Show pages with margins (Ctrl+Shift+P); zoom out to see several side by side")
@@ -338,8 +349,19 @@ class ChaptersView(QWidget):
         if self._rest_layout_task is not None and self._rest_layout_task.running:
             self._rest_layout_task.cancel()
         self._layout_task = run_with_waiter(
-            self.window(), "Laying out the manuscript…", layout_steps(self.document, anchor[0] + 1),
+            self.window(), "Laying out the manuscript…", self._place_steps(anchor[0]),
             on_finished=lambda _result: self._return_to(anchor), on_cancelled=self._forget_place)
+
+    def _place_steps(self, position: int) -> Steps:
+        """Everything needed to show position, in slices: the layout down to it, and in page view
+        the page breaks down to it."""
+        for done, total in layout_steps(self.document, position + 1):
+            yield (done, total * 2 if self.page_view_shown else total)
+        if self.page_view_shown:
+            total = max(1, self.document.characterCount())
+            target = self._line_top(min(position, total - 1))
+            for done, all_y in self.page_view.paginator.extend_steps(target):
+                yield (total + done * total // all_y, total * 2)
 
     def _lay_out_the_rest(self) -> None:
         """Lays out the text below the remembered place in the background, so jumping there later
@@ -415,6 +437,7 @@ class ChaptersView(QWidget):
             if task is not None and task.running:
                 task.cancel()
         self.text_stack.setEnabled(False)
+        self.minimap.setEnabled(False)
         self.word_count_changed.emit(-1)  # counting
         self.editor.clear()  # so the zoom below doesn't lay out the old story again
         self.editor.set_zoom(zoom)
@@ -428,6 +451,7 @@ class ChaptersView(QWidget):
             cursor.setPosition(min(max(cursor_position, 0), self.document.characterCount() - 1))
             self.editor.setTextCursor(cursor)
             self.text_stack.setEnabled(True)
+            self.minimap.setEnabled(True)
             self.scroll_to_position(cursor.position())
             self.ensure_cursor_visible()
             self._chapters_changed()
@@ -437,6 +461,9 @@ class ChaptersView(QWidget):
 
         def cancelled() -> None:
             self.text_stack.setEnabled(True)
+            self.minimap.setEnabled(True)
+            self.chapter_index.paused = False
+            self.chapter_index.rebuild()
             if on_cancelled is not None:
                 on_cancelled()
 
@@ -448,11 +475,13 @@ class ChaptersView(QWidget):
         the time there; after one setHtml() call the layout up to the cursor is the bigger part."""
         plan = loading_plan(html)
         reading = LOAD_SHARE_CHUNKED if plan is not None else LOAD_SHARE_IN_ONE_GO
+        self.chapter_index.pause()  # it would rescan everything after some of the chunks
         for done, total in filter(None, load_steps(self.document, html, plan)):
             yield (done * reading // max(1, total), 1000)
+        yield from ((reading, 1000) for _ in self.chapter_index.rebuild_steps())
         self.editor.normalize_headings()
         yield (reading, 1000)
-        for done, total in layout_steps(self.document, cursor_position + 1):
+        for done, total in self._place_steps(cursor_position):
             yield (reading + done * (1000 - reading) // max(1, total), 1000)
         yield (1000, 1000)
 
@@ -602,3 +631,58 @@ class ChaptersView(QWidget):
         cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
         self.editor.setTextCursor(cursor)
         self.ensure_cursor_visible()
+
+    # --- right-click menu ---------------------------------------------------
+
+    def show_context_menu(self, position: int, global_position) -> None:
+        """The editor's own menu, with spelling suggestions on top for a misspelled word and
+        Translate when text is selected. Suggestions arrive while the menu is open."""
+        menu = self.editor.createStandardContextMenu()
+        first = menu.actions()[0] if menu.actions() else None
+        misspelling = self.spelling.misspelling_at(self.document, position)
+        if misspelling is not None:
+            waiting = QAction("Looking for suggestions…", menu)
+            waiting.setEnabled(False)
+            menu.insertAction(first, waiting)
+            add = QAction(f"Add “{misspelling.word}” to the dictionary", menu)
+            add.triggered.connect(lambda: self.spelling.add_to_dictionary(misspelling.word))
+            ignore = QAction(f"Ignore “{misspelling.word}”", menu)
+            ignore.triggered.connect(lambda: self.spelling.ignore(misspelling.word))
+            menu.insertAction(first, add)
+            menu.insertAction(first, ignore)
+            menu.insertSeparator(first)
+
+            def show(suggestions) -> None:
+                if waiting.parent() is None or not menu.isVisible():
+                    return
+                if suggestions is None:
+                    waiting.setText("No suggestions in time")
+                    return
+                if not suggestions:
+                    waiting.setText("No suggestions")
+                    return
+                for suggestion in suggestions:
+                    action = QAction(suggestion, menu)
+                    font = action.font()
+                    font.setBold(True)
+                    action.setFont(font)
+                    action.triggered.connect(lambda _c=False, word=suggestion: self.replace_range(
+                        misspelling.start, misspelling.length, word))
+                    menu.insertAction(waiting, action)
+                menu.removeAction(waiting)
+
+            self.spelling.suggest(misspelling.word, show)
+        if self.editor.textCursor().hasSelection():
+            menu.addSeparator()
+            menu.addAction(self.actions["translate"])
+        self.exec_menu(menu, global_position)
+        menu.deleteLater()
+
+    def exec_menu(self, menu: QMenu, global_position) -> None:
+        menu.exec(global_position)  # its own method so tests can run the menu without a modal loop
+
+    def replace_range(self, start: int, length: int, text: str) -> None:
+        cursor = QTextCursor(self.document)
+        cursor.setPosition(start)
+        cursor.setPosition(start + length, QTextCursor.MoveMode.KeepAnchor)
+        cursor.insertText(text)

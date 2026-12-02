@@ -19,7 +19,8 @@ from birch.ui.tasks import Steps
 
 WORD = re.compile(r"\w+(?:['’-]\w+)*")
 SPACE = re.compile(r"\s")
-WORD_COUNT_SLICE = 200_000  # characters counted per step
+WORD_COUNT_SLICE = 200_000
+REBUILD_BLOCKS_PER_STEP = 2000  # characters counted per step
 
 
 def count_words(text: str) -> int:
@@ -36,12 +37,35 @@ class ChapterIndex(QObject):
         self.document = document
         self.starts: list[int] = []
         self.titles: list[str] = []
+        self.paused = False
         document.documentLayout()  # Qt emits contentsChange only for documents with a layout
         document.contentsChange.connect(self._contents_change)
         self.rebuild()
 
     def rebuild(self) -> None:
         self.starts, self.titles = self._scan(0, self.document.characterCount())
+        self.changed.emit()
+
+    def pause(self) -> None:
+        """Stop following edits (while a whole story is being loaded); rebuild_steps() catches up."""
+        self.paused = True
+
+    def rebuild_steps(self) -> Steps:
+        """A full scan in slices, then following edits again."""
+        starts, titles = [], []
+        block = self.document.begin()
+        total = max(1, self.document.blockCount())
+        while block.isValid():
+            for _ in range(REBUILD_BLOCKS_PER_STEP):
+                if not block.isValid():
+                    break
+                if is_chapter_heading(block):
+                    starts.append(block.position())
+                    titles.append(chapter_title(block))
+                block = block.next()
+            yield (block.blockNumber() if block.isValid() else total, total)
+        self.starts, self.titles = starts, titles
+        self.paused = False
         self.changed.emit()
 
     def __len__(self) -> int:
@@ -69,6 +93,8 @@ class ChapterIndex(QObject):
         return starts, titles
 
     def _contents_change(self, position: int, removed: int, added: int) -> None:
+        if self.paused:
+            return
         if position == 0 and added >= self.document.characterCount() - 1:
             self.rebuild()  # the whole text was replaced
             return

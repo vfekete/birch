@@ -21,6 +21,7 @@ from PySide6.QtWidgets import QAbstractScrollArea, QTextEdit, QWidget
 from birch.ui.editor.chapters import CHAPTER_HEADING_LEVEL
 from birch.ui.editor.ornaments import DEFAULT_DELIMITER_STYLE, SCENE_BREAK_TEXT
 from birch.ui.editor.pages import paint_delimiters
+from birch.ui.editor.spelling import paint_misspellings
 
 ZOOM_MIN, ZOOM_MAX, ZOOM_STEP = 25, 300, 10
 CHAPTER_TOP_MARGIN = 72.0  # room for the delimiter ornament
@@ -57,6 +58,8 @@ class ManuscriptEditor(QTextEdit):
         self.scroll_by_page = False
         self._wheel_notches = WheelNotches()
         self.before_long_jump = None  # set by the Chapters view; returns True if it takes the key
+        self.spelling = None  # set by the Chapters view
+        self.context_menu_hook = None  # (document position, global position), set by the Chapters view
 
     # --- fonts, zoom and layout width ---------------------------------------
 
@@ -327,7 +330,15 @@ class ManuscriptEditor(QTextEdit):
         painter.translate(-offset_x, -offset_y)
         paint_delimiters(painter, self.document(), self.delimiter_style, visible,
                          self.palette().color(self.palette().ColorRole.Text), self.font())
+        paint_misspellings(painter, self.document(), visible, self.spelling)
         painter.end()
+
+    def contextMenuEvent(self, event) -> None:
+        position = self.cursorForPosition(event.pos()).position()
+        if self.context_menu_hook is not None:
+            self.context_menu_hook(position, event.globalPos())
+        else:
+            super().contextMenuEvent(event)
 
 
 class WheelNotches:

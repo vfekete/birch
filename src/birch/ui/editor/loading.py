@@ -17,7 +17,7 @@ from PySide6.QtGui import QTextCursor, QTextDocument, QTextDocumentFragment
 
 from birch.ui.tasks import Steps
 
-CHUNK_CHARACTERS = 200_000
+CHUNK_CHARACTERS = 80_000  # about 20-40 ms of parsing per slice
 SMALL_HTML = 400_000  # below this, setHtml is fast enough
 BODY_START = re.compile(r"<body\b[^>]*>", re.IGNORECASE)
 BODY_END = re.compile(r"</body>\s*</html>\s*$", re.IGNORECASE)

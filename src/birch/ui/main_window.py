@@ -9,6 +9,7 @@ from PySide6.QtCore import QLocale, Qt, QTime, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QKeySequence, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QFileDialog,
     QLabel,
     QListWidget,
@@ -30,13 +31,17 @@ from birch.ui.editor.chapters_view import ChaptersView
 from birch.storage.birch_file import FILE_EXTENSION, BirchFileError
 from birch.settings import THEME_DARK, THEME_LIGHT, THEME_SYSTEM, Settings
 from birch.ui.settings_dialog import SettingsDialog
+from birch.services.dictionaries import LANGUAGES, DictionaryDownload, Language, language
+from birch.services.translate import MYMEMORY, SERVICE_HOSTS, Translator
 from birch.ui.tasks import Waiter
+from birch.ui.translate_popup import TranslationPopup
 from birch.ui.theme import THEME_LABELS, apply_theme, is_dark
 
 SECTION_LIST_SIDE_PADDING = 10
 FILE_FILTER = f"Birch stories (*{FILE_EXTENSION})"
 CURSOR_SETTING = "cursor_position"
 ZOOM_SETTING = "zoom"
+SPELLING_SETTING = "spelling_language"
 
 
 @dataclass(frozen=True)
@@ -101,6 +106,9 @@ class MainWindow(QMainWindow):
 
         self._create_menus()
         self.statusBar().showMessage(f"{APP_NAME} {__version__}")
+        self.spelling_label = QLabel()
+        self.statusBar().addPermanentWidget(self.spelling_label)
+        self.chapters_view.spelling.status_changed.connect(self.spelling_label.setText)
         self.page_count_label = QLabel()
         self.statusBar().addPermanentWidget(self.page_count_label)
         self.word_count_label = QLabel()
@@ -182,8 +190,9 @@ class MainWindow(QMainWindow):
         actions = self.chapters_view.actions
         edit_menu = self.menuBar().addMenu("&Edit")
         for key in ("undo", "redo", None, "cut", "copy", "paste", "duplicate", "delete", "select_all",
-                    None, "find", "replace"):
+                    None, "find", "replace", None, "translate"):
             edit_menu.addSeparator() if key is None else edit_menu.addAction(actions[key])
+        self.chapters_view.translate_requested.connect(self.translate_selection)
         format_menu = self.menuBar().addMenu("F&ormat")
         for key in ("bold", "italic", "underline", None, "style_0", "style_1", "style_2", "style_3",
                     None, "new_chapter", "scene_break"):
@@ -209,6 +218,9 @@ class MainWindow(QMainWindow):
         view_menu.addAction(self.toggle_night_action)
 
         tools_menu = self.menuBar().addMenu("&Tools")
+        self.spelling_menu = tools_menu.addMenu("Spelling &language")
+        self.spelling_menu.aboutToShow.connect(self._fill_spelling_menu)
+        tools_menu.addSeparator()
         settings_action = QAction("&Settings…", self)
         settings_action.setShortcut(QKeySequence.StandardKey.Preferences)
         settings_action.triggered.connect(self.open_settings)
@@ -255,6 +267,8 @@ class MainWindow(QMainWindow):
             on_finished=self._story_loaded, on_cancelled=self._story_load_cancelled)
 
     def _story_loaded(self) -> None:
+        code = self.document.story.document_settings.get(SPELLING_SETTING, self.settings.spelling_language)
+        self.chapters_view.spelling.set_language(code if isinstance(code, str) else "")
         self.manuscript_editor.document().setModified(False)
         self._loading_story = False
 
@@ -268,17 +282,18 @@ class MainWindow(QMainWindow):
         if words < 0:
             self.word_count_label.setText("counting words…")
         else:
-            self.word_count_label.setText(f"{QLocale().toString(words)} words")
+            self.word_count_label.setText(f"{QLocale().toString(words)} {'word' if words == 1 else 'words'}")
 
     def _show_page_count(self, pages: int, final: bool) -> None:
-        text = QLocale().toString(pages)
-        self.page_count_label.setText(f"{text} pages" if final else f"about {text} pages…")
+        text = f"{QLocale().toString(pages)} {'page' if pages == 1 else 'pages'}"
+        self.page_count_label.setText(text if final else f"about {text}…")
 
     def _store_views_into_story(self) -> None:
         story = self.document.story
         story.manuscript_html = self.manuscript_editor.toHtml()
         story.document_settings[CURSOR_SETTING] = self.manuscript_editor.textCursor().position()
         story.document_settings[ZOOM_SETTING] = self.manuscript_editor.zoom_percent
+        story.document_settings[SPELLING_SETTING] = self.chapters_view.spelling.code
 
     def _update_title(self) -> None:
         self.setWindowTitle(f"{self.document.display_name}[*]")
@@ -429,6 +444,90 @@ class MainWindow(QMainWindow):
         start = str(self.document.path) if self.document.path else self.settings.last_directory
         path, _ = QFileDialog.getSaveFileName(self, "Save story", start, FILE_FILTER)
         return path
+
+    # --- spelling -------------------------------------------------------------
+
+    def _fill_spelling_menu(self) -> None:
+        self.spelling_menu.clear()
+        group = QActionGroup(self.spelling_menu)
+        current = self.chapters_view.spelling.code
+        choices = [("", "Off")] + [(item.code, item.name if item.installed() else f"{item.name} (download…)")
+                                   for item in LANGUAGES]
+        for code, label in choices:
+            action = self.spelling_menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(code == current)
+            group.addAction(action)
+            action.triggered.connect(lambda _checked=False, chosen=code: self.choose_spelling_language(chosen))
+
+    def choose_spelling_language(self, code: str) -> None:
+        """For this story (saved with it) and as the default for new stories."""
+        item = language(code) if code else None
+        if item is not None and not item.installed():
+            self._download_dictionary(item)
+            return
+        self.chapters_view.spelling.set_language(code)
+        self.settings.spelling_language = code
+        self.document.story.document_settings[SPELLING_SETTING] = code
+        self.document.set_modified(True)
+
+    def _download_dictionary(self, item: Language) -> None:
+        answer = QMessageBox.question(
+            self, "Download dictionary",
+            f"The {item.name} dictionary isn't installed yet. Download it (a few MB) from the LibreOffice "
+            "dictionary collection on GitHub?\n\nIt is stored in Birch's own data folder.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.dictionary_download = DictionaryDownload(item, parent=self)
+        self.dictionary_download.finished.connect(lambda done: self.choose_spelling_language(done.code))
+        self.dictionary_download.failed.connect(
+            lambda message: QMessageBox.critical(self, "Download failed", message))
+        waiter = Waiter(self, f"Downloading the {item.name} dictionary…", self.dictionary_download)
+        self.dictionary_download.start()
+        waiter.arm()
+
+    # --- translation ---------------------------------------------------------------
+
+    def translate_selection(self) -> None:
+        cursor = self.manuscript_editor.textCursor()
+        text = cursor.selectedText().replace("\u2029", "\n").replace("\u2028", "\n").strip()
+        if not text:
+            self.statusBar().showMessage("Select the text to translate first.", 4000)
+            return
+        service = self.settings.translate_service
+        if not self.settings.translation_notice_accepted and not self.confirm_translation(service, len(text)):
+            return
+        spelling = language(self.chapters_view.spelling.code)
+        source = spelling.translation_code if spelling is not None else "en"
+        target = self.settings.translate_target
+        if target == source:
+            target = "sk" if source == "en" else "en"
+
+        def make_translator(text: str, source: str, target: str) -> Translator:
+            return Translator(text, source, target, service, self.settings.translate_server_url,
+                              self.settings.translate_api_key)
+
+        name = "MyMemory" if service == MYMEMORY else "your LibreTranslate server"
+        self.translation_popup = TranslationPopup(text, cursor, source, target, make_translator, name, self)
+        self.translation_popup.show()
+
+    def confirm_translation(self, service: str, characters: int) -> bool:
+        """Once, before the first translation: what leaves the computer and where it goes."""
+        where = (f"MyMemory ({SERVICE_HOSTS[MYMEMORY]})" if service == MYMEMORY
+                 else f"your LibreTranslate server ({self.settings.translate_server_url or 'not set yet'})")
+        box = QMessageBox(QMessageBox.Icon.Information, "Translate selection",
+                          f"To translate, Birch sends the selected text ({characters} characters) to {where}. "
+                          "Nothing else leaves your computer: not the rest of the story, not its name, "
+                          "not who you are.\n\nContinue?",
+                          QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel, self)
+        remember = QCheckBox("Don't ask again")
+        box.setCheckBox(remember)
+        if box.exec() != QMessageBox.StandardButton.Ok:
+            return False
+        if remember.isChecked():
+            self.settings.translation_notice_accepted = True
+        return True
 
     # --- settings ---------------------------------------------------------
 

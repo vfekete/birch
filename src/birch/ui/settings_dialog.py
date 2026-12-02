@@ -10,11 +10,13 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QFontComboBox,
     QFormLayout,
+    QLineEdit,
     QSpinBox,
     QVBoxLayout,
     QWidget,
 )
 
+from birch.services.translate import LIBRETRANSLATE, SERVICE_LABELS, SERVICES, TRANSLATION_LANGUAGES
 from birch.settings import Settings
 from birch.ui.editor.ornaments import DELIMITER_LABELS
 
@@ -47,6 +49,22 @@ class SettingsDialog(QDialog):
         self.zoomed_out_combo.setCurrentIndex(self.zoomed_out_combo.findData(settings.pages_side_by_side))
         self.zoomed_out_combo.setToolTip("Page view: what to show when several pages fit next to each other")
 
+        self.translate_service_combo = QComboBox()
+        for service in SERVICES:
+            self.translate_service_combo.addItem(SERVICE_LABELS[service], service)
+        self.translate_service_combo.setCurrentIndex(self.translate_service_combo.findData(settings.translate_service))
+        self.translate_server_edit = QLineEdit(settings.translate_server_url)
+        self.translate_server_edit.setPlaceholderText("https://libretranslate.example.org")
+        self.translate_key_edit = QLineEdit(settings.translate_api_key)
+        self.translate_key_edit.setPlaceholderText("only if the server needs one")
+        self.translate_key_edit.setEchoMode(QLineEdit.EchoMode.PasswordEchoOnEdit)
+        self.translate_target_combo = QComboBox()
+        for code, name in TRANSLATION_LANGUAGES.items():
+            self.translate_target_combo.addItem(name, code)
+        self.translate_target_combo.setCurrentIndex(max(0, self.translate_target_combo.findData(settings.translate_target)))
+        self.translate_service_combo.currentIndexChanged.connect(self._update_translate_fields)
+        self._update_translate_fields()
+
         self.autosave_checkbox = QCheckBox("Save the story automatically")
         self.autosave_checkbox.setChecked(settings.autosave_enabled)
         self.autosave_minutes_spin = QSpinBox()
@@ -62,6 +80,10 @@ class SettingsDialog(QDialog):
         form.addRow("Chapter delimiter:", self.delimiter_combo)
         form.addRow("Scrolling:", self.scrolling_combo)
         form.addRow("Zoomed out:", self.zoomed_out_combo)
+        form.addRow("Translate with:", self.translate_service_combo)
+        form.addRow("Server address:", self.translate_server_edit)
+        form.addRow("API key:", self.translate_key_edit)
+        form.addRow("Translate into:", self.translate_target_combo)
         form.addRow("Autosave:", self.autosave_checkbox)
         form.addRow("Every:", self.autosave_minutes_spin)
 
@@ -73,10 +95,19 @@ class SettingsDialog(QDialog):
         layout.addLayout(form)
         layout.addWidget(buttons)
 
+    def _update_translate_fields(self) -> None:
+        server = self.translate_service_combo.currentData() == LIBRETRANSLATE
+        self.translate_server_edit.setEnabled(server)
+        self.translate_key_edit.setEnabled(server)
+
     def accept(self) -> None:
         self._settings.delimiter_style = self.delimiter_combo.currentData()
         self._settings.scroll_by_page = self.scrolling_combo.currentData()
         self._settings.pages_side_by_side = self.zoomed_out_combo.currentData()
+        self._settings.translate_service = self.translate_service_combo.currentData()
+        self._settings.translate_server_url = self.translate_server_edit.text()
+        self._settings.translate_api_key = self.translate_key_edit.text()
+        self._settings.translate_target = self.translate_target_combo.currentData()
         self._settings.autosave_enabled = self.autosave_checkbox.isChecked()
         self._settings.autosave_minutes = self.autosave_minutes_spin.value()
         self._settings.editor_font = QFont(self.font_family_combo.currentFont().family(), self.font_size_spin.value())

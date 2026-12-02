@@ -15,6 +15,12 @@ def settings(tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def private_data_directory(tmp_path, monkeypatch):
+    """Dictionaries and the personal word list go to a temporary folder, never the real one."""
+    monkeypatch.setenv("BIRCH_DATA_DIR", str(tmp_path / "data"))
+
+
+@pytest.fixture(autouse=True)
 def no_unexpected_dialogs(monkeypatch):
     """Modal dialogs would hang the run; tests that expect one patch it themselves."""
     from PySide6.QtWidgets import QFileDialog, QMessageBox
