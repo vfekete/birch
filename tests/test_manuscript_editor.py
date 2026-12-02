@@ -173,3 +173,30 @@ def test_empty_heading_keeps_its_style(editor, qtbot):
     editor.match_typing_format_to_paragraph()
     type_keys(qtbot, editor, "Title")
     assert first_fragment_format(editor).intProperty(QTextFormat.Property.FontSizeAdjustment) == 3
+
+
+def test_typing_follows_the_paragraph_style_mid_paragraph(editor, qtbot):
+    """A normal paragraph that still carries a heading-formatted character types normal text."""
+    editor.setHtml("<p>plain <span style='font-size:xx-large; font-weight:700'>BIG</span></p>")
+    cursor = editor.textCursor()
+    cursor.movePosition(QTextCursor.MoveOperation.End)
+    editor.setTextCursor(cursor)
+    editor.match_typing_format_to_paragraph()
+    type_keys(qtbot, editor, "!")
+    last = list(editor.document().begin())[-1].fragment().charFormat()
+    assert last.intProperty(QTextFormat.Property.FontSizeAdjustment) == 0
+    assert last.fontWeight() <= QFont.Weight.Normal
+
+
+def test_text_typed_into_a_heading_is_heading_sized(editor, qtbot):
+    editor.setHtml("<h1>Title</h1>")
+    editor.normalize_headings()
+    cursor = editor.textCursor()
+    cursor.movePosition(QTextCursor.MoveOperation.End)
+    cursor.insertText(" small", QTextCharFormat())  # e.g. pasted plain text
+    editor.setTextCursor(cursor)
+    editor.match_typing_format_to_paragraph()
+    type_keys(qtbot, editor, "X")
+    last = list(editor.document().begin())[-1].fragment().charFormat()
+    assert last.intProperty(QTextFormat.Property.FontSizeAdjustment) == 3
+

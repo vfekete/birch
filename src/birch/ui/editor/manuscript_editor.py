@@ -198,14 +198,14 @@ class ManuscriptEditor(QTextEdit):
     # --- paragraph styles -------------------------------------------------
 
     def match_typing_format_to_paragraph(self) -> None:
-        """In an empty paragraph, type in that paragraph's style.
+        """New text is typed in the paragraph style shown in the toolbar.
 
-        Deleting text that starts in a heading (e.g. Select all, Delete) leaves a normal paragraph
-        but keeps the heading's character format for typing: the toolbar said "Normal text" while
-        new text came out large and bold. Only the heading size is compared, so a format chosen on
-        purpose in an empty normal paragraph (Ctrl+B, then typing) stays."""
+        Qt types with the format of the character before the cursor. That can belong to another
+        style: after Select all, Delete starting in a heading, the paragraph was "Normal text" but
+        typing came out large and bold; text pasted into a heading typed small. Only the heading
+        size is compared, so bold, italic or underline chosen on purpose carry on as usual."""
         cursor = self.textCursor()
-        if cursor.hasSelection() or cursor.block().length() > 1:
+        if cursor.hasSelection():
             return
         level = cursor.blockFormat().headingLevel()
         wanted = heading_char_format(level)
