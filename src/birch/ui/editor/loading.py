@@ -47,15 +47,24 @@ def split_html(html: str, chunk_characters: int = CHUNK_CHARACTERS) -> tuple[str
     return head, chunks
 
 
-def load_steps(document: QTextDocument, html: str, chunk_characters: int = CHUNK_CHARACTERS,
-               small: int = SMALL_HTML) -> Steps:
-    """Replaces the document's content with html. Undo history is dropped (as with setHtml)."""
-    parts = split_html(html, chunk_characters) if len(html) > small else None
-    if parts is None or len(parts[1]) < 2:
+def loading_plan(html: str, chunk_characters: int | None = None, small: int | None = None) \
+        -> tuple[str, list[str]] | None:
+    """How html will be loaded: (head, chunks) in slices, or None for one setHtml() call."""
+    if len(html) <= (SMALL_HTML if small is None else small):
+        return None
+    parts = split_html(html, CHUNK_CHARACTERS if chunk_characters is None else chunk_characters)
+    return parts if parts is not None and len(parts[1]) >= 2 else None
+
+
+def load_steps(document: QTextDocument, html: str, plan: tuple[str, list[str]] | None = None) -> Steps:
+    """Replaces the document's content with html following plan (see loading_plan). Undo history is
+    dropped (as with setHtml). Progress counts the body text appended so far, so it ends at 100 %."""
+    if plan is None:
         document.setHtml(html)
         yield (1, 1)
         return None
-    head, chunks = parts
+    head, chunks = plan
+    total = sum(len(chunk) for chunk in chunks)
     document.setUndoRedoEnabled(False)
     document.clear()
     cursor = QTextCursor(document)
@@ -73,8 +82,8 @@ def load_steps(document: QTextDocument, html: str, chunk_characters: int = CHUNK
         else:
             cursor.setBlockFormat(first.blockFormat())
             cursor.setBlockCharFormat(first.charFormat())
-        cursor.insertFragment(QTextDocumentFragment(scratch))
+        cursor.insertFragment(QTextDocumentFragment(scratch))  # Qt lays each chunk out as it's appended
         done += len(chunk)
-        yield (done, len(html))
+        yield (done, total)
     document.setUndoRedoEnabled(True)
     return None

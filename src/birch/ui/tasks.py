@@ -74,6 +74,8 @@ class Task(QObject):
                     break
         except StopIteration as stop:
             self._timer.stop()
+            if progress is not None:
+                self.progressed.emit(*progress)  # the last slice's progress, e.g. 100 %
             self.running = False
             self.done = True
             self.result = stop.value
@@ -97,6 +99,7 @@ class Waiter(QObject):
         self.dialog.setAutoReset(False)
         self.dialog.canceled.connect(task.cancel)
         self.dialog.hide()
+        self._latest: Progress = (0, 0)
         self._show_timer = QTimer(self)
         self._show_timer.setSingleShot(True)
         self._show_timer.timeout.connect(self._show)
@@ -119,8 +122,16 @@ class Waiter(QObject):
     def _show(self) -> None:
         if self.task.running:
             self.dialog.show()
+            self._apply_progress()
 
     def _progress(self, done: int, total: int) -> None:
+        self._latest = (done, total)
+        # setValue() would show the dialog by itself, even for a task that is about to finish.
+        if self.dialog.isVisible():
+            self._apply_progress()
+
+    def _apply_progress(self) -> None:
+        done, total = self._latest
         if total > 0:
             self.dialog.setMaximum(PROGRESS_STEPS)
             self.dialog.setValue(min(PROGRESS_STEPS, int(done * PROGRESS_STEPS / total)))

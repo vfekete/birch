@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 from birch.ui.editor import chapters
 from birch.ui.editor.chapter_index import ChapterIndex, count_words, word_count_steps
 from birch.ui.editor.chapter_panel import ChapterPanel
-from birch.ui.editor.loading import load_steps
+from birch.ui.editor.loading import load_steps, loading_plan
 from birch.ui.editor.manuscript_editor import ManuscriptEditor
 from birch.ui.editor.minimap import EditorSource, Minimap, PageViewSource
 from birch.ui.editor.ornaments import DEFAULT_DELIMITER_STYLE
@@ -32,6 +32,8 @@ __all__ = ["ChaptersView", "count_words"]
 WORD_COUNT_DELAY_MS = 500
 LAYOUT_STEP_CHARS = 100_000
 PENDING_SCROLL_MS = 1000
+LOAD_SHARE_CHUNKED = 900  # of 1000: reading in chunks, layout included
+LOAD_SHARE_IN_ONE_GO = 300  # of 1000: one setHtml() call; laying out follows
 PARAGRAPH_STYLES = (("Normal text", 0), ("Chapter heading", 1), ("Heading 2", 2), ("Heading 3", 3))
 
 
@@ -442,13 +444,17 @@ class ChaptersView(QWidget):
                                on_finished=finished, on_cancelled=cancelled)
 
     def _load_steps(self, html: str, cursor_position: int) -> Steps:
-        for progress in load_steps(self.document, html):
-            if progress:
-                yield (int(progress[0] * 600 / max(1, progress[1])), 1000)
+        """Progress 0-1000. Appending in chunks lays the text out on the way, so reading takes most of
+        the time there; after one setHtml() call the layout up to the cursor is the bigger part."""
+        plan = loading_plan(html)
+        reading = LOAD_SHARE_CHUNKED if plan is not None else LOAD_SHARE_IN_ONE_GO
+        for done, total in filter(None, load_steps(self.document, html, plan)):
+            yield (done * reading // max(1, total), 1000)
         self.editor.normalize_headings()
-        yield None
-        for progress in layout_steps(self.document, cursor_position + 1):
-            yield (600 + int(progress[0] * 400 / max(1, progress[1])), 1000)
+        yield (reading, 1000)
+        for done, total in layout_steps(self.document, cursor_position + 1):
+            yield (reading + done * (1000 - reading) // max(1, total), 1000)
+        yield (1000, 1000)
 
     def _pages_changed(self) -> None:
         paginator = self.page_view.paginator

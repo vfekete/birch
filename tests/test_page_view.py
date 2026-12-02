@@ -299,6 +299,20 @@ def test_page_count_is_reported(qtbot):
 
 # --- loading, waiter, status bar ----------------------------------------------------
 
+def test_quick_tasks_never_show_the_waiter(view, qtbot):
+    from PySide6.QtWidgets import QProgressDialog
+
+    from birch.ui.tasks import run_with_waiter
+
+    def steps():
+        yield (1, 2)
+        yield (2, 2)
+
+    run_with_waiter(view, "Quick", steps())
+    qtbot.wait(600)  # longer than the waiter's delay
+    assert not [dialog for dialog in view.findChildren(QProgressDialog) if dialog.isVisible()]
+
+
 def test_chunked_loading_matches_set_html(view, monkeypatch, qtbot):
     from birch.ui.editor import loading
 
@@ -308,10 +322,13 @@ def test_chunked_loading_matches_set_html(view, monkeypatch, qtbot):
     html = reference.toHtml()
     monkeypatch.setattr(loading, "SMALL_HTML", 0)
     monkeypatch.setattr(loading, "CHUNK_CHARACTERS", 3000)
-    done = []
+    monkeypatch.setattr("birch.ui.tasks.SLICE_MS", 0)  # one step per slice: every progress is reported
+    done, progress = [], []
     task = view.load_manuscript(html, 100, 500, on_finished=lambda: done.append(True))
-    task.run_to_end()
-    assert done
+    task.progressed.connect(lambda value, total: progress.append(value * 100 // total))
+    qtbot.waitUntil(lambda: bool(done), timeout=10_000)
+    assert progress == sorted(progress) and progress[-1] == 100
+    assert any(80 <= value < 100 for value in progress)  # reading in chunks is most of the work
     expected = QTextDocument()
     expected.setDefaultStyleSheet(DEFAULT_STYLE_SHEET)
     expected.setHtml(html)
