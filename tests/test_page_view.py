@@ -135,7 +135,7 @@ def test_reference_layout_ignores_zoom(editor):
     editor.set_zoom(200)
     document = editor.document()
     assert document.textWidth() == 600
-    assert document.documentMargin() == 0
+    assert document.documentMargin() == 4  # never changed: Qt counts that as an edit
     assert document.defaultFont().pointSizeF() == 12
     editor.set_reference_width(None)
     assert document.defaultFont().pointSizeF() == 24
@@ -178,7 +178,9 @@ def test_draft_wheel_by_page_with_touchpad_deltas(editor):
 def test_page_view_shows_pages(view):
     assert view.page_view_shown
     assert view.editor.reference_layout
-    assert view.document.textWidth() == pytest.approx(view.page_view.page_geometry.text_width, abs=1)
+    inset = view.page_view.inset
+    assert inset > 0
+    assert view.document.textWidth() == pytest.approx(view.page_view.page_geometry.text_width + 2 * inset, abs=1)
     assert len(view.page_view.visible_pages()) >= 1
 
 
@@ -380,3 +382,40 @@ def test_settings_dialog_stores_page_options(settings, qtbot, window):
     assert settings.scroll_by_page and not settings.pages_side_by_side
     assert window.manuscript_editor.scroll_by_page
     assert not window.chapters_view.page_view.side_by_side
+
+
+@pytest.mark.parametrize("start_in_page_view", [False, True])
+def test_layout_changes_never_mark_the_story_modified(qtbot, settings, tmp_path, start_in_page_view):
+    """Switching views, zooming and changing the font change the layout, not the story."""
+    settings.page_view = start_in_page_view
+    window = MainWindow(settings)
+    window.show()
+    try:
+        document = window.manuscript_editor.document()
+
+        def unchanged():
+            assert not window.document.modified and not document.isModified()
+            assert not document.isUndoAvailable()
+
+        unchanged()
+        settings.page_view = not start_in_page_view
+        window.chapters_view.zoom_by(1)
+        settings.editor_font = QFont("Monospace", 14)
+        window.resize(window.width() - 120, window.height())
+        qtbot.wait(100)
+        unchanged()
+        story = tmp_path / "story.birch"
+        window.manuscript_editor.setHtml(long_html(2, 5))
+        window.document.save(story)
+        window.open_path(str(story))
+        window.chapters_view.run_pending_layout()
+        unchanged()
+        settings.page_view = start_in_page_view
+        window.chapters_view.zoom_by(-1)
+        window.chapters_view.run_pending_layout()
+        qtbot.wait(100)
+        unchanged()
+    finally:
+        window.document.set_modified(False)
+        window.close()
+        window.deleteLater()

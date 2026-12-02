@@ -23,7 +23,7 @@ from birch.ui.editor.manuscript_editor import ManuscriptEditor
 from birch.ui.editor.minimap import EditorSource, Minimap, PageViewSource
 from birch.ui.editor.ornaments import DEFAULT_DELIMITER_STYLE
 from birch.ui.editor.page_view import PageView
-from birch.ui.editor.pages import QT_LAYOUT_LIMIT, layout_device, layout_dpi_for, page_geometry
+from birch.ui.editor.pages import QT_LAYOUT_LIMIT, frame_inset, layout_device, layout_dpi_for, page_geometry
 from birch.ui.editor.search_panel import SearchPanel
 from birch.ui.tasks import Steps, Task, run_with_waiter
 
@@ -31,6 +31,7 @@ __all__ = ["ChaptersView", "count_words"]
 
 WORD_COUNT_DELAY_MS = 500
 LAYOUT_STEP_CHARS = 100_000
+PENDING_SCROLL_MS = 1000
 PARAGRAPH_STYLES = (("Normal text", 0), ("Chapter heading", 1), ("Heading 2", 2), ("Heading 3", 3))
 
 
@@ -109,6 +110,12 @@ class ChaptersView(QWidget):
         self._layout_task: Task | None = None
         self._rest_layout_task: Task | None = None
         self._replacing_layout = False
+        self._pending_scroll: int | None = None
+        self._pending_scroll_timer = QTimer(self)
+        self._pending_scroll_timer.setSingleShot(True)
+        self._pending_scroll_timer.setInterval(PENDING_SCROLL_MS)
+        self._pending_scroll_timer.timeout.connect(lambda: setattr(self, "_pending_scroll", None))
+        self.editor.verticalScrollBar().rangeChanged.connect(self._range_changed)
         self._anchor: tuple[int, float] | None = None  # (position, pixels above the view top)
         self.document.contentsChanged.connect(self._word_count_timer.start)
         self.chapter_index.changed.connect(self._chapters_changed)
@@ -257,8 +264,10 @@ class ChaptersView(QWidget):
             self.document.documentLayout().setPaintDevice(self._layout_device)
             self.page_view.page_geometry = geometry
             self.page_view.paginator.text_height = geometry.text_height
+            inset = frame_inset(self._layout_device)
+            self.page_view.inset = inset
             # A new device needs a fresh layout even at the same width.
-            self.editor.set_reference_width(geometry.text_width, force=True)
+            self.editor.set_reference_width(geometry.text_width + 2 * inset, force=True)
         else:
             self.document.documentLayout().setPaintDevice(None)
             self._layout_device = None
@@ -367,12 +376,24 @@ class ChaptersView(QWidget):
             if position == self.editor.textCursor().position():
                 self.page_view.ensure_cursor_visible()
             return
+        self._scroll_draft_to(int(self._line_top(position) - screen_y))
+
+    def _scroll_draft_to(self, target: int) -> None:
+        """QTextEdit updates its scroll range from a timer after a layout, so setValue may clip to the
+        old range. Try again whenever the range grows, for a moment; never invent a range ourselves."""
         bar = self.editor.verticalScrollBar()
-        target = int(self._line_top(position) - screen_y)
-        if target > bar.maximum():
-            # QTextEdit updates the range from a timer after layout; don't let setValue clip to the old one.
-            bar.setMaximum(target)
         bar.setValue(target)
+        self._pending_scroll = target if bar.value() != target else None
+        if self._pending_scroll is not None:
+            self._pending_scroll_timer.start()
+
+    def _range_changed(self) -> None:
+        if self._pending_scroll is None:
+            return
+        bar = self.editor.verticalScrollBar()
+        bar.setValue(self._pending_scroll)
+        if bar.value() == self._pending_scroll:
+            self._pending_scroll = None
 
     def _forget_place(self) -> None:
         if not self._replacing_layout:

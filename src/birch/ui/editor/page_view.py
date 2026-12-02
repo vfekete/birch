@@ -45,6 +45,7 @@ class PageView(QAbstractScrollArea):
         self.editor = editor
         self.document = editor.document()
         self.page_geometry = geometry
+        self.inset = 0.0  # where Qt puts text inside the document's own margin (layout pixels)
         self.paginator = Paginator(self.document, geometry.text_height, self)
         self.paginator.changed.connect(self._pages_changed)
         self.side_by_side = True
@@ -160,9 +161,10 @@ class PageView(QAbstractScrollArea):
         index = self.page_at_point(point)
         origin = self.page_origin(index)
         start, end = self.paginator.starts[index], self.paginator.page_end(index)
-        x = (point.x() - origin.x()) / zoom - geometry.margin
+        x = (point.x() - origin.x()) / zoom - geometry.margin + self.inset
         y = (point.y() - origin.y()) / zoom - geometry.margin + start
-        return QPointF(min(max(x, 0.0), geometry.text_width - 1), min(max(y, start), max(start, end - 1)))
+        x = min(max(x, self.inset), self.inset + geometry.text_width - 1)
+        return QPointF(x, min(max(y, start), max(start, end - 1)))
 
     def position_at(self, point: QPointF) -> int:
         position = self.document.documentLayout().hitTest(self.document_point(point), Qt.HitTestAccuracy.FuzzyHit)
@@ -174,7 +176,8 @@ class PageView(QAbstractScrollArea):
         origin = self.page_origin(index)
         zoom, margin = self.zoom, self.page_geometry.margin
         top = origin.y() + (margin + rect.top() - self.paginator.starts[index]) * zoom
-        return QRectF(origin.x() + (margin + rect.left()) * zoom, top, rect.width() * zoom, rect.height() * zoom)
+        left = origin.x() + (margin + rect.left() - self.inset) * zoom
+        return QRectF(left, top, rect.width() * zoom, rect.height() * zoom)
 
     def cursor_document_rect(self) -> QRectF:
         cursor = self.editor.textCursor()
@@ -204,7 +207,7 @@ class PageView(QAbstractScrollArea):
 
     def first_visible_position(self) -> int:
         index = min(self.first_visible_page(), self.paginator.page_count() - 1)
-        point = QPointF(0, self.paginator.starts[index])
+        point = QPointF(self.inset, self.paginator.starts[index])
         return max(0, self.document.documentLayout().hitTest(point, Qt.HitTestAccuracy.FuzzyHit))
 
     def scroll_to_page(self, index: int) -> None:
@@ -268,8 +271,8 @@ class PageView(QAbstractScrollArea):
             painter.scale(zoom, zoom)
             paint_page(painter, QRectF(0, 0, geometry.width, geometry.height), index + 1, palette, font,
                        geometry.margin)
-            painter.translate(geometry.margin, geometry.margin - start)
-            clip = QRectF(-OVERHANG, start, geometry.text_width + 2 * OVERHANG, end - start)
+            painter.translate(geometry.margin - self.inset, geometry.margin - start)
+            clip = QRectF(self.inset - OVERHANG, start, geometry.text_width + 2 * OVERHANG, end - start)
             painter.setClipRect(clip)
             context.clip = clip
             layout.draw(painter, context)

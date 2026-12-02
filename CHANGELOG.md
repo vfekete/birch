@@ -35,6 +35,8 @@ Follows [semantic versioning](https://semver.org).
 - Zoom now goes down to 25 %. When the cursor is on screen, zooming and
   switching views keep it on screen.
 - A chapter that starts on a new page gets no delimiter ornament above it.
+- Switching views, zooming, changing the font or resizing the window no
+  longer marks the story as changed (and leaves nothing to undo).
 - Known limit: Qt can't show a single document taller than about 8.4
   million pixels. A manuscript of several million words in the draft view
   at a high zoom or in a narrow window hits it; Birch then says so in the

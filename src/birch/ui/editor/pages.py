@@ -85,6 +85,15 @@ def layout_device(dpi: float) -> QImage:
     return device
 
 
+def frame_inset(device: QImage) -> float:
+    """How far Qt places text from the document's edges at this device's resolution: the
+    document margin (4 px, never changed, see ManuscriptEditor._apply_layout) scaled to the device."""
+    probe = QTextDocument()
+    probe.documentLayout().setPaintDevice(device)
+    probe.setPlainText("x")
+    return probe.documentLayout().blockBoundingRect(probe.begin()).left()
+
+
 class Paginator(QObject):
     """Page breaks of a continuously laid out document: page k shows document y in [starts[k], end(k)).
 

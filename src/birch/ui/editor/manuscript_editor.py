@@ -29,7 +29,6 @@ HEADING_BOTTOM_MARGIN = 12.0
 HEADING_SIZE_ADJUSTMENT = {0: 0, 1: 3, 2: 2, 3: 1}  # relative to the base font, so zoom scales headings
 IMAGE_TAG = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
 DEFAULT_STYLE_SHEET = f"h1 {{ margin-top: {CHAPTER_TOP_MARGIN:.0f}px; }}"
-DRAFT_DOCUMENT_MARGIN = 4.0  # Qt's default
 WHEEL_STEP = 120  # angleDelta of one wheel notch
 
 
@@ -108,7 +107,8 @@ class ManuscriptEditor(QTextEdit):
         return font
 
     def _apply_layout(self) -> None:
-        """Every change here makes Qt lay the document out again, lazily from the top."""
+        """Every change here makes Qt lay the document out again, lazily from the top. Only font and
+        width change: the document margin is never touched, Qt counts that as an edit (and an undo step)."""
         self.layout_about_to_change.emit()
         document = self.document()
         if self._reference_width is not None:
@@ -117,14 +117,12 @@ class ManuscriptEditor(QTextEdit):
             font.setStyleStrategy(QFont.StyleStrategy.NoSubpixelAntialias)
             self.setFont(font)
             document.setDefaultFont(font)
-            document.setDocumentMargin(0.0)
             self.setLineWrapMode(QTextEdit.LineWrapMode.FixedPixelWidth)
             self.setLineWrapColumnOrWidth(max(1, round(self._reference_width)))
         else:
             font = self.zoomed_font()
             self.setFont(font)
             document.setDefaultFont(font)
-            document.setDocumentMargin(DRAFT_DOCUMENT_MARGIN)
             self.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
         self.layout_changed.emit()
 

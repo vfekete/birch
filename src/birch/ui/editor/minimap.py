@@ -71,7 +71,7 @@ class PageViewSource(MinimapSource):
         view.paginator.changed.connect(self.changed)
 
     def content_width(self) -> float:
-        return self.view.page_geometry.text_width
+        return self.view.page_geometry.text_width + 2 * self.view.inset
 
     def content_height(self) -> float:
         return max(1.0, self.view.paginator.estimated_height())
