@@ -23,6 +23,7 @@ ENTITIES = "entities.json"
 TIMELINES = "timelines.json"
 DOCUMENT_SETTINGS = "document_settings.json"
 REQUIRED_MEMBERS = (MANIFEST, MANUSCRIPT, ENTITIES, TIMELINES, DOCUMENT_SETTINGS)
+PICTURES_FOLDER = "pictures/"
 
 # Format upgrades: version N -> function turning N's members (name -> text) into N+1's.
 MIGRATIONS: dict[int, Callable[[dict[str, str]], dict[str, str]]] = {}
@@ -65,6 +66,9 @@ def save_story(story: Story, path: str | os.PathLike, created: str | None = None
                 with zipfile.ZipFile(handle, "w", zipfile.ZIP_DEFLATED) as archive:
                     for name, text in members.items():
                         archive.writestr(name, text.encode("utf-8"))
+                    for name, data in story.used_pictures().items():
+                        # Images are compressed already.
+                        archive.writestr(PICTURES_FOLDER + name, data, compress_type=zipfile.ZIP_STORED)
                 handle.flush()
                 os.fsync(handle.fileno())
             if path.exists():
@@ -80,8 +84,8 @@ def save_story(story: Story, path: str | os.PathLike, created: str | None = None
         story.title = manifest["title"]
 
 
-def read_members(path: Path) -> tuple[dict[str, str], list[str]]:
-    """Returns (member name -> text, names of required members that are missing)."""
+def read_members(path: Path) -> tuple[dict[str, str], list[str], dict[str, bytes]]:
+    """Returns (member name -> text, names of required members that are missing, pictures)."""
     try:
         with zipfile.ZipFile(path) as archive:
             names = set(archive.namelist())
@@ -89,7 +93,9 @@ def read_members(path: Path) -> tuple[dict[str, str], list[str]]:
                 raise BirchFileError(f"{path.name} is not a Birch story (no {MANIFEST}).")
             present = [name for name in REQUIRED_MEMBERS if name in names]
             missing = [name for name in REQUIRED_MEMBERS if name not in names]
-            return {name: archive.read(name).decode("utf-8") for name in present}, missing
+            pictures = {name.removeprefix(PICTURES_FOLDER): archive.read(name)
+                        for name in names if name.startswith(PICTURES_FOLDER) and name != PICTURES_FOLDER}
+            return {name: archive.read(name).decode("utf-8") for name in present}, missing, pictures
     except FileNotFoundError as error:
         raise BirchFileError(f"{path.name} does not exist.") from error
     except zipfile.BadZipFile as error:
@@ -102,7 +108,7 @@ def read_members(path: Path) -> tuple[dict[str, str], list[str]]:
 
 def load_story(path: str | os.PathLike) -> Story:
     path = Path(path)
-    members, missing = read_members(path)
+    members, missing, pictures = read_members(path)
     try:
         manifest = json.loads(members[MANIFEST])
         version = int(manifest.get("format", 0))
@@ -120,7 +126,7 @@ def load_story(path: str | os.PathLike) -> Story:
         members = MIGRATIONS[version](members)
         version += 1
 
-    story = Story(title=manifest.get("title", ""), manuscript_html=members[MANUSCRIPT])
+    story = Story(title=manifest.get("title", ""), manuscript_html=members[MANUSCRIPT], pictures=pictures)
     try:
         story.load_entities(json.loads(members[ENTITIES]))
         story.load_timelines(json.loads(members[TIMELINES]))

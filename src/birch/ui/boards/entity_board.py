@@ -1,0 +1,376 @@
+"""A board of cards with a detail form beside them; subclasses say what a card and the form show."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from PySide6.QtCore import QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QKeyEvent, QPainter, QPainterPath, QPen, QPixmap, QTextLayout
+from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListView,
+    QListWidget,
+    QListWidgetItem,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
+    QSplitter,
+    QStackedWidget,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from birch.model.story import Story
+
+CARD_SIZE = QSize(250, 124)
+CARD_PADDING = 10
+CARD_PICTURE_SIDE = 56
+CARD_BODY_LINES = 2
+ID_ROLE = Qt.ItemDataRole.UserRole
+CARD_ROLE = Qt.ItemDataRole.UserRole + 1
+
+
+@dataclass
+class Card:
+    title: str
+    subtitle: str = ""
+    body: str = ""
+    pixmap: QPixmap | None = None
+    color_seed: str = ""
+
+
+def initials(name: str) -> str:
+    words = name.split()
+    return "".join(word[0] for word in words[:2]).upper() or "?"
+
+
+def seed_color(seed: str) -> QColor:
+    """A stable colour per entity, so its placeholder picture doesn't change between runs."""
+    hue = sum(ord(character) * (position + 1) for position, character in enumerate(seed)) % 360
+    return QColor.fromHsl(hue, 110, 120)
+
+
+def elided_lines(text: str, font: QFont, width: int, max_lines: int) -> list[str]:
+    """Word-wrapped lines of text; the last one ends with … when text doesn't fit."""
+    text = " ".join(text.split())
+    if not text:
+        return []
+    layout = QTextLayout(text, font)
+    layout.beginLayout()
+    lines = []
+    while len(lines) < max_lines:
+        line = layout.createLine()
+        if not line.isValid():
+            break
+        line.setLineWidth(width)
+        lines.append((line.textStart(), line.textLength()))
+    layout.endLayout()
+    result = [text[start:start + length].rstrip() for start, length in lines]
+    last_start, last_length = lines[-1]
+    if last_start + last_length < len(text):
+        result[-1] = QFontMetrics(font).elidedText(text[last_start:] + " …", Qt.TextElideMode.ElideRight, width)
+    return result
+
+
+class CardDelegate(QStyledItemDelegate):
+    def sizeHint(self, option: QStyleOptionViewItem, index) -> QSize:
+        return CARD_SIZE
+
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index) -> None:
+        card: Card = index.data(CARD_ROLE)
+        if card is None:
+            return
+        palette = option.palette
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        frame = QRectF(option.rect).adjusted(3, 3, -3, -3)
+        border = palette.color(palette.ColorRole.Highlight) if selected else palette.color(palette.ColorRole.Mid)
+        painter.setPen(QPen(border, 2.5 if selected else 1))
+        painter.setBrush(palette.color(palette.ColorRole.Base))
+        painter.drawRoundedRect(frame, 8, 8)
+
+        inner = frame.toRect().adjusted(CARD_PADDING, CARD_PADDING, -CARD_PADDING, -CARD_PADDING)
+        picture = QRect(inner.left(), inner.top(), CARD_PICTURE_SIDE, CARD_PICTURE_SIDE)
+        draw_picture(painter, picture, card)
+
+        text_left = picture.right() + CARD_PADDING
+        text_width = inner.right() - text_left
+        title_font = QFont(option.font)
+        title_font.setBold(True)
+        title_font.setPointSizeF(option.font.pointSizeF() * 1.1)
+        title_metrics = QFontMetrics(title_font)
+        painter.setFont(title_font)
+        painter.setPen(palette.color(palette.ColorRole.Text))
+        title = card.title or "Unnamed"
+        painter.drawText(QRect(text_left, picture.top(), text_width, title_metrics.height()),
+                         Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                         title_metrics.elidedText(title, Qt.TextElideMode.ElideRight, text_width))
+        painter.setFont(option.font)
+        metrics = QFontMetrics(option.font)
+        dim = palette.color(palette.ColorRole.PlaceholderText)
+        subtitle_lines = elided_lines(card.subtitle, option.font, text_width, 2)
+        painter.setPen(dim)
+        top = picture.top() + title_metrics.height() + 2
+        for line in subtitle_lines:
+            painter.drawText(QRect(text_left, top, text_width, metrics.height()), Qt.AlignmentFlag.AlignLeft, line)
+            top += metrics.height()
+
+        painter.setPen(palette.color(palette.ColorRole.Text))
+        top = picture.bottom() + 6
+        for line in elided_lines(card.body, option.font, inner.width(), CARD_BODY_LINES):
+            painter.drawText(QRect(inner.left(), top, inner.width(), metrics.height()), Qt.AlignmentFlag.AlignLeft, line)
+            top += metrics.height()
+        painter.restore()
+
+
+def draw_picture(painter: QPainter, rect: QRect, card: Card) -> None:
+    clip = QPainterPath()
+    clip.addRoundedRect(QRectF(rect), 6, 6)
+    painter.save()
+    painter.setClipPath(clip)
+    if card.pixmap is not None and not card.pixmap.isNull():
+        scaled = card.pixmap.scaled(rect.size() * painter.device().devicePixelRatio(),
+                                    Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                                    Qt.TransformationMode.SmoothTransformation)
+        scaled.setDevicePixelRatio(painter.device().devicePixelRatio())
+        logical = scaled.size() / scaled.devicePixelRatio()
+        painter.drawPixmap(rect.left() - (logical.width() - rect.width()) // 2,
+                           rect.top() - (logical.height() - rect.height()) // 2, scaled)
+    else:
+        painter.fillRect(rect, seed_color(card.color_seed or card.title))
+        font = QFont(painter.font())
+        font.setBold(True)
+        font.setPixelSize(rect.height() * 2 // 5)
+        painter.setFont(font)
+        painter.setPen(QColor("white"))
+        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, initials(card.title))
+    painter.restore()
+
+
+class CardList(QListWidget):
+    """Grid of cards; Insert adds one, Delete removes the selected one."""
+
+    insert_pressed = Signal()
+    delete_pressed = Signal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setViewMode(QListView.ViewMode.IconMode)
+        self.setResizeMode(QListView.ResizeMode.Adjust)
+        self.setMovement(QListView.Movement.Static)
+        self.setWrapping(True)
+        self.setUniformItemSizes(True)
+        self.setSpacing(4)
+        self.setSelectionMode(QListWidget.SelectionMode.SingleSelection)
+        self.setItemDelegate(CardDelegate(self))
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() == Qt.Key.Key_Insert:
+            self.insert_pressed.emit()
+        elif event.key() == Qt.Key.Key_Delete:
+            self.delete_pressed.emit()
+        else:
+            super().keyPressEvent(event)
+
+
+class EntityBoard(QWidget):
+    """Cards on the left, the selected entity's form on the right. Edits change the story directly."""
+
+    changed = Signal()  # the story's data was edited
+    current_changed = Signal(object)  # the selected entity, or None
+
+    def __init__(self, noun: str, plural: str, form: QWidget, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.noun = noun
+        self.plural = plural
+        self.story = Story()
+        self.form = form
+
+        self.new_button = QPushButton(f"New {noun}")
+        self.new_button.setToolTip(f"Add a {noun} (Insert in the card list)")
+        self.new_button.clicked.connect(self.add_entity)
+        self.delete_button = QPushButton("Delete")
+        self.delete_button.setToolTip(f"Delete the selected {noun} (Delete in the card list)")
+        self.delete_button.clicked.connect(self.delete_current)
+        self.filter_edit = QLineEdit()
+        self.filter_edit.setPlaceholderText(f"Filter {plural}…")
+        self.filter_edit.setClearButtonEnabled(True)
+        self.filter_edit.textChanged.connect(self.apply_filter)
+
+        self.card_list = CardList()
+        self.card_list.currentItemChanged.connect(self._current_item_changed)
+        self.card_list.insert_pressed.connect(self.add_entity)
+        self.card_list.delete_pressed.connect(self.delete_current)
+        self.empty_label = QLabel()
+        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_label.setWordWrap(True)
+        self.cards_stack = QStackedWidget()
+        self.cards_stack.addWidget(self.empty_label)
+        self.cards_stack.addWidget(self.card_list)
+
+        buttons = QHBoxLayout()
+        buttons.addWidget(self.new_button)
+        buttons.addWidget(self.delete_button)
+        buttons.addWidget(self.filter_edit, 1)
+        cards_area = QWidget()
+        cards_layout = QVBoxLayout(cards_area)
+        cards_layout.setContentsMargins(6, 6, 0, 6)
+        cards_layout.addLayout(buttons)
+        cards_layout.addWidget(self.cards_stack, 1)
+
+        self.form_scroll = QScrollArea()
+        self.form_scroll.setWidgetResizable(True)
+        self.form_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.form_scroll.setWidget(form)
+        self.form_scroll.setMinimumWidth(340)
+
+        self.splitter = QSplitter()
+        self.splitter.setChildrenCollapsible(False)
+        self.splitter.addWidget(cards_area)
+        self.splitter.addWidget(self.form_scroll)
+        self.splitter.setStretchFactor(0, 1)
+        self.splitter.setStretchFactor(1, 0)
+        self.splitter.setSizes([560, 420])
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.splitter)
+
+    # --- hooks for subclasses -------------------------------------------
+
+    def entities(self) -> list:
+        raise NotImplementedError
+
+    def new_entity(self):
+        """Creates an entity and adds it to the story."""
+        raise NotImplementedError
+
+    def remove_entity(self, entity) -> None:
+        raise NotImplementedError
+
+    def card(self, entity) -> Card:
+        raise NotImplementedError
+
+    def search_text(self, entity) -> str:
+        return self.card(entity).title
+
+    def delete_question(self, entity) -> str:
+        return f"Delete “{self.card(entity).title or 'Unnamed'}”?"
+
+    def show_in_form(self, entity) -> None:
+        """Fills the form with entity, or clears and disables it for None."""
+        raise NotImplementedError
+
+    # --- board ------------------------------------------------------------
+
+    def set_story(self, story: Story) -> None:
+        self.story = story
+        self.filter_edit.clear()
+        self.refresh_cards()
+
+    @property
+    def current_entity(self):
+        item = self.card_list.currentItem()
+        return self.entity(item.data(ID_ROLE)) if item is not None else None
+
+    def entity(self, entity_id: str | None):
+        return next((item for item in self.entities() if item.id == entity_id), None)
+
+    def refresh_cards(self, select_id: str | None = None) -> None:
+        current = self.current_entity
+        select_id = select_id or (current.id if current is not None else None)
+        self.card_list.blockSignals(True)
+        self.card_list.clear()
+        for entity in self.entities():
+            item = QListWidgetItem()
+            item.setData(ID_ROLE, entity.id)
+            self._fill_item(item, entity)
+            self.card_list.addItem(item)
+        self.card_list.blockSignals(False)
+        self.apply_filter()
+        item = self._item(select_id)
+        if item is None and self.card_list.count():
+            item = self.card_list.item(0)
+        if item is None:
+            self._current_item_changed(None)  # setCurrentItem(None) on an empty list emits nothing
+        else:
+            self.card_list.setCurrentItem(item)
+
+    def update_card(self, entity) -> None:
+        item = self._item(entity.id)
+        if item is not None:
+            self._fill_item(item, entity)
+
+    def select(self, entity_id: str) -> None:
+        item = self._item(entity_id)
+        if item is not None:
+            if item.isHidden():
+                self.filter_edit.clear()
+            self.card_list.setCurrentItem(item)
+            self.card_list.scrollToItem(item)
+
+    def add_entity(self) -> None:
+        entity = self.new_entity()
+        self.filter_edit.clear()
+        self.refresh_cards(select_id=entity.id)
+        self.changed.emit()
+        self.focus_form()
+
+    def focus_form(self) -> None:
+        """Puts the cursor in the form's first field; subclasses know which one."""
+
+    def delete_current(self) -> None:
+        entity = self.current_entity
+        if entity is None or not self.confirm_delete(entity):
+            return
+        row = self.card_list.currentRow()
+        self.remove_entity(entity)
+        self.refresh_cards(select_id=None)
+        if self.card_list.count():
+            self.card_list.setCurrentRow(min(row, self.card_list.count() - 1))
+        self.changed.emit()
+
+    def confirm_delete(self, entity) -> bool:
+        answer = QMessageBox.question(self, f"Delete {self.noun}", self.delete_question(entity),
+                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                      QMessageBox.StandardButton.No)
+        return answer == QMessageBox.StandardButton.Yes
+
+    def apply_filter(self) -> None:
+        needle = self.filter_edit.text().casefold().strip()
+        visible = 0
+        for row in range(self.card_list.count()):
+            item = self.card_list.item(row)
+            entity = self.entity(item.data(ID_ROLE))
+            shown = not needle or (entity is not None and needle in self.search_text(entity).casefold())
+            item.setHidden(not shown)
+            visible += shown
+        if self.card_list.count() == 0:
+            self.empty_label.setText(f"No {self.plural} yet.\nClick “New {self.noun}” to add the first one.")
+        elif visible == 0:
+            self.empty_label.setText(f"No {self.plural} match “{self.filter_edit.text()}”.")
+        self.cards_stack.setCurrentWidget(self.card_list if visible else self.empty_label)
+
+    def _item(self, entity_id: str | None) -> QListWidgetItem | None:
+        for row in range(self.card_list.count()):
+            item = self.card_list.item(row)
+            if item.data(ID_ROLE) == entity_id:
+                return item
+        return None
+
+    def _fill_item(self, item: QListWidgetItem, entity) -> None:
+        card = self.card(entity)
+        item.setText(card.title)
+        item.setData(CARD_ROLE, card)
+        item.setToolTip(card.title)
+
+    def _current_item_changed(self, item: QListWidgetItem | None, _previous=None) -> None:
+        entity = self.entity(item.data(ID_ROLE)) if item is not None else None
+        self.delete_button.setEnabled(entity is not None)
+        self.show_in_form(entity)
+        self.current_changed.emit(entity)

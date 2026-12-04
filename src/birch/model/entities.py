@@ -15,6 +15,7 @@ class Character:
     birthplace_id: str | None = None
     nature: str = ""
     notes: str = ""
+    picture: str = ""  # name of the image inside the .birch file, "" = none
     id: str = field(default_factory=new_id)
 
 
@@ -57,3 +58,9 @@ class Relationship:
     mutual: bool = True
     notes: str = ""
     id: str = field(default_factory=new_id)
+
+    def involves(self, character_id: str) -> bool:
+        return character_id in (self.from_id, self.to_id)
+
+    def other(self, character_id: str) -> str:
+        return self.to_id if self.from_id == character_id else self.from_id

@@ -26,7 +26,8 @@ def test_every_section_has_a_view(qtbot, settings):
         assert window.section_stack.currentIndex() == row
     assert window.section_stack.widget(0) is window.chapters_view
     assert window.chapters_view.editor is window.manuscript_editor
-    assert isinstance(window.section_stack.widget(1), PlaceholderView)
+    assert window.section_stack.widget(1) is window.characters_view
+    assert isinstance(window.section_stack.widget(2), PlaceholderView)
 
 
 def test_section_list_fits_longest_title(qtbot, settings):

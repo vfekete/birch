@@ -2,6 +2,36 @@
 
 Follows [semantic versioning](https://semver.org).
 
+## 0.7.0 — Characters board
+- Characters section with two tabs: Cards and Relationships.
+- Cards: one card per character with picture (or coloured initials), name,
+  age, birth date and place, and the start of their nature. New character,
+  Delete (asks first; their relationships go too), Insert/Delete keys in
+  the card list, and a filter that searches names, nature and notes.
+- The form beside the cards: name, age, born, birthplace, nature, notes and
+  an optional picture (scaled to at most 600 px and kept inside the
+  `.birch` file). Age and date are free text, so “late twenties” or “the
+  winter of the flood” work too.
+- Birthplace: pick a place or type a new one; a new name is added to the
+  story's places (shown on the Places board in 0.8.0).
+- Relationships in the form: kind (friend, enemy, sibling, parent, mentor,
+  … or your own word), the other character, the direction (“Anna ↔ Ben”
+  both ways, “Anna → Ben”, “Ben → Anna”) and notes. One-way kinds such as
+  parent or mentor switch to one way on their own.
+- Relationships graph: characters as cards, relationships as labelled
+  lines, arrows when one-way, several relationships between the same two
+  side by side. Drag to move (positions are saved with the story),
+  Shift+drag from one character to another to connect them and type the
+  kind right there, double-click a label to rename it (Enter keeps it,
+  Escape doesn't), right-click a line for Both ways / Reverse / Delete,
+  right-click a character for Open card / Connect to, double-click a
+  character to open its card, wheel to zoom, drag the background to pan,
+  Arrange in a circle, Fit to window.
+- Board edits mark the story as changed and are saved with it; there is no
+  undo for them yet.
+- Outside the Chapters section, the manuscript's menu actions and shortcuts
+  (Ctrl+B, Ctrl+V, …) are off, so they can't change the hidden manuscript.
+
 ## 0.6.0 — Spellcheck and translation
 - Spellchecking with a red wavy underline, in the draft view and in page
   view. Tools → Spelling language: English (US, UK), Slovak, Czech,

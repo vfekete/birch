@@ -27,6 +27,7 @@ from birch.document import StoryDocument
 from birch.export import FORMATS, ExportError, format_by_key, with_extension
 from birch.export.process import ExportProcess
 from birch.export.writers import check_writable
+from birch.ui.boards.characters_view import CharactersView
 from birch.ui.editor.chapters_view import ChaptersView
 from birch.storage.birch_file import FILE_EXTENSION, BirchFileError
 from birch.settings import THEME_DARK, THEME_LIGHT, THEME_SYSTEM, Settings
@@ -93,8 +94,7 @@ class MainWindow(QMainWindow):
             item.setData(Qt.ItemDataRole.UserRole, section.key)
             self.section_list.addItem(item)
             self.section_stack.addWidget(self._create_view(section))
-        self.section_list.currentRowChanged.connect(self.section_stack.setCurrentIndex)
-        self.section_list.setCurrentRow(0)
+        self.section_list.currentRowChanged.connect(self._show_section)
 
         self.splitter = QSplitter()
         self.splitter.setChildrenCollapsible(False)
@@ -105,6 +105,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self.splitter)
 
         self._create_menus()
+        self.section_list.setCurrentRow(0)
         self.statusBar().showMessage(f"{APP_NAME} {__version__}")
         self.spelling_label = QLabel()
         self.statusBar().addPermanentWidget(self.spelling_label)
@@ -161,7 +162,19 @@ class MainWindow(QMainWindow):
             )
             self.chapters_view.message.connect(lambda text: self.statusBar().showMessage(text, 4000))
             return self.chapters_view
+        if section.key == "characters":
+            self.characters_view = CharactersView()
+            self.characters_view.changed.connect(self._board_changed)
+            return self.characters_view
         return PlaceholderView(section)
+
+    def _show_section(self, row: int) -> None:
+        self.section_stack.setCurrentIndex(row)
+        # The manuscript's actions (Ctrl+B, Ctrl+V, …) mustn't act on a hidden editor.
+        self.chapter_actions.setEnabled(self.section_stack.currentWidget() is self.chapters_view)
+
+    def show_section(self, key: str) -> None:
+        self.section_list.setCurrentRow(next(index for index, item in enumerate(SECTIONS) if item.key == key))
 
     def _create_menus(self) -> None:
         file_menu = self.menuBar().addMenu("&File")
@@ -188,6 +201,10 @@ class MainWindow(QMainWindow):
         file_menu.addAction(quit_action)
 
         actions = self.chapters_view.actions
+        self.chapter_actions = QActionGroup(self)
+        self.chapter_actions.setExclusionPolicy(QActionGroup.ExclusionPolicy.None_)
+        for action in actions.values():
+            self.chapter_actions.addAction(action)
         edit_menu = self.menuBar().addMenu("&Edit")
         for key in ("undo", "redo", None, "cut", "copy", "paste", "duplicate", "delete", "select_all",
                     None, "find", "replace", None, "translate"):
@@ -247,6 +264,10 @@ class MainWindow(QMainWindow):
         self.document.path_changed.connect(self._update_title)
         self.document.about_to_save.connect(self._store_views_into_story)
 
+    def _board_changed(self) -> None:
+        # Loading a story into the boards emits nothing, so every signal here is a user's edit.
+        self.document.set_modified(True)
+
     def _editor_modification_changed(self, modified: bool) -> None:
         if modified and not self._loading_story:
             self.document.set_modified(True)
@@ -259,6 +280,7 @@ class MainWindow(QMainWindow):
     def _load_story_into_views(self) -> None:
         story = self.document.story
         self._loading_story = True
+        self.characters_view.set_story(story)
         zoom = story.document_settings.get(ZOOM_SETTING, 100)
         position = story.document_settings.get(CURSOR_SETTING, 0)
         self.chapters_view.load_manuscript(
