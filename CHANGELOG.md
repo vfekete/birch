@@ -2,6 +2,13 @@
 
 Follows [semantic versioning](https://semver.org).
 
+## 1.7.0 — Zen mode
+- **View → Zen mode** (Ctrl+Alt+Z): only the manuscript with its toolbar,
+  the menus and the status bar. The section list, the Chapters / Notes /
+  Story check column and the minimap step aside.
+- Find, Replace, notes, the Story check or a jump to another section
+  leave Zen mode by themselves, since they need what it hides.
+
 ## 1.6.1 — Timeline last
 - Timeline is the last section, after Inspirations: the boards come first,
   then the view that ties their events together in time.
