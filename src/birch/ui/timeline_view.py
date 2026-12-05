@@ -30,7 +30,7 @@ from birch.ui.boards.entity_board import Card
 from birch.ui.boards.entity_form import EntityForm
 from birch.ui.graph.chapters_graph import ChaptersGraph
 from birch.ui.graph.time_axis import change_unit, span_label, start_date
-from birch.ui.graph.timeline_graph import TimelineGraph
+from birch.ui.graph.timeline_graph import MAX_PIXELS_PER_UNIT, MIN_PIXELS_PER_UNIT, TimelineGraph
 
 TIME_LIMIT = 1_000_000
 TIMELINE_TAB, CHAPTERS_TAB = range(2)
@@ -223,9 +223,9 @@ class TimelineView(QWidget):
         self.add_box_button = QPushButton("Add box")
         self.add_box_button.setToolTip("Add a box in the middle of the view (or double-click the timeline)")
         self.add_box_button.clicked.connect(self.graph.add_node_in_view)
-        fit_button = QPushButton("Fit")
+        self.fit_button = fit_button = QPushButton("Fit")
         fit_button.clicked.connect(self.graph.fit)
-        zoom_out, zoom_in = QToolButton(), QToolButton()
+        self.zoom_out_button, self.zoom_in_button = zoom_out, zoom_in = QToolButton(), QToolButton()
         zoom_out.setText("−")
         zoom_in.setText("+")
         zoom_out.setToolTip("Show more time (Ctrl+wheel)")
@@ -261,13 +261,14 @@ class TimelineView(QWidget):
         timeline_page.setStretchFactor(0, 1)
         timeline_page.setSizes([800, 360])
 
+        self.graph.rebuilt.connect(self._update_view_buttons)
         self.chapters_graph = ChaptersGraph()
         chapters_hint = QLabel("Which chapters tell which events. Lines that cross: the story is told out of "
                                "order. Shift+drag between a chapter and an event to link them · right-click "
                                "to remove · double-click to open · Ctrl+wheel to zoom")
         chapters_hint.setEnabled(False)
         chapters_hint.setWordWrap(True)
-        chapters_fit = QPushButton("Fit")
+        self.chapters_fit_button = chapters_fit = QPushButton("Fit")
         chapters_fit.clicked.connect(self.chapters_graph.fit)
         chapters_bar = QHBoxLayout()
         chapters_bar.addWidget(chapters_fit)
@@ -315,6 +316,12 @@ class TimelineView(QWidget):
             widget.setEnabled(not read_only)
         self.delete_variant_button.setEnabled(not read_only and len(self.story.timelines) > 1)
 
+    def _update_view_buttons(self) -> None:
+        graph = self.graph
+        self.fit_button.setEnabled(bool(graph.timeline.nodes))
+        self.zoom_in_button.setEnabled(graph.pixels_per_unit < MAX_PIXELS_PER_UNIT)
+        self.zoom_out_button.setEnabled(graph.pixels_per_unit > MIN_PIXELS_PER_UNIT)
+
     # --- variants -------------------------------------------------------------------------
 
     @property
@@ -352,6 +359,7 @@ class TimelineView(QWidget):
         self.variant_combo.setCurrentIndex(self.variant_combo.findData(timeline.id))
         self.compare_combo.setCurrentIndex(max(self.compare_combo.findData(compare_id), 0))
         self.delete_variant_button.setEnabled(len(self.story.timelines) > 1 and not self.read_only)
+        self.compare_combo.setEnabled(len(self.story.timelines) > 1)
         self.unit_combo.setCurrentIndex(max(self.unit_combo.findData(timeline.unit), 0))
         date = start_date(timeline)
         self.calendar_box.setChecked(date is not None)
@@ -370,6 +378,8 @@ class TimelineView(QWidget):
             self.chapters_graph.show_story(self.story, timeline, self.chapter_titles())
             if fit:
                 self.chapters_graph.fit()
+            self.chapters_fit_button.setEnabled(bool(self.chapters_graph.chapter_boxes or
+                                                     self.chapters_graph.event_boxes))
 
     def _variant_chosen(self, index: int) -> None:
         timeline = next((item for item in self.story.timelines if item.id == self.variant_combo.itemData(index)),

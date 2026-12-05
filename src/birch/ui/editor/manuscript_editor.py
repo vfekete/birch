@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from PySide6.QtCore import QMimeData, QRectF, Qt, Signal
+from PySide6.QtCore import QPointF, QMimeData, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QFont,
     QKeyEvent,
@@ -65,6 +65,8 @@ class ManuscriptEditor(QTextEdit):
         self.spelling = None  # set by the Chapters view
         self.note_marks = None  # set by the Chapters view
         self.context_menu_hook = None  # (document position, global position), set by the Chapters view
+        self.note_clicked = None  # (note id), set by the Chapters view: a note's dot was clicked
+        self.viewport().setMouseTracking(True)  # hovering a note's dot underlines its passage
 
     # --- fonts, zoom and layout width ---------------------------------------
 
@@ -377,6 +379,30 @@ class ManuscriptEditor(QTextEdit):
         paint_note_marks(painter, self.document(), visible, self.note_marks, is_dark_palette(self.palette()))
         paint_misspellings(painter, self.document(), visible, self.spelling)
         painter.end()
+
+    def _document_point(self, point) -> QPointF:
+        return QPointF(point.x() + self.horizontalScrollBar().value(), point.y() + self.verticalScrollBar().value())
+
+    def mouseMoveEvent(self, event) -> None:
+        if self.note_marks is not None and not event.buttons():
+            note_id = self.note_marks.marker_at(self._document_point(event.position()))
+            self.note_marks.hover(note_id)
+            self.viewport().setCursor(Qt.CursorShape.PointingHandCursor if note_id else Qt.CursorShape.IBeamCursor)
+        super().mouseMoveEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        if (event.button() == Qt.MouseButton.LeftButton and self.note_marks is not None
+                and self.note_clicked is not None):
+            note_id = self.note_marks.marker_at(self._document_point(event.position()))
+            if note_id is not None:
+                self.note_clicked(note_id)
+                return
+        super().mousePressEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        if self.note_marks is not None:
+            self.note_marks.hover(None)
+        super().leaveEvent(event)
 
     def contextMenuEvent(self, event) -> None:
         position = self.cursorForPosition(event.pos()).position()

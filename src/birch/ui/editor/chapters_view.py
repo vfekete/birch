@@ -21,7 +21,7 @@ from birch.ui.editor import chapters
 from birch.ui.editor.chapter_index import ChapterIndex, count_words, word_count_steps
 from birch.ui.editor.chapter_panel import ChapterPanel
 from birch.ui.editor.loading import load_steps, loading_plan
-from birch.ui.editor.manuscript_editor import ManuscriptEditor
+from birch.ui.editor.manuscript_editor import ZOOM_MAX, ZOOM_MIN, ManuscriptEditor
 from birch.ui.editor.minimap import EditorSource, Minimap, PageViewSource
 from birch.ui.editor.ornaments import DEFAULT_DELIMITER_STYLE
 from birch.ui.editor.page_view import PageView
@@ -178,6 +178,7 @@ class ChaptersView(QWidget):
         self.search_panel.closed.connect(self.focus_text)
         self.story_check.closed.connect(lambda: self.show_story_check(False))
         self.editor.note_marks = self.note_marks
+        self.editor.note_clicked = self.open_note
         self.note_marks.changed.connect(self.editor.viewport().update)
         self.note_marks.changed.connect(self.page_view.viewport().update)
         self.notes_panel.jump_requested.connect(self.select_range)
@@ -188,8 +189,7 @@ class ChaptersView(QWidget):
         self._chapter_count = 0
         self.chapter_index.changed.connect(self._bring_back_notes_after_undo)
         self.editor.cursorPositionChanged.connect(self._select_note_at_cursor)
-        self.editor.copyAvailable.connect(lambda available: self.actions["add_note"].setEnabled(
-            available and not self.read_only))
+        self.editor.cursorPositionChanged.connect(self._update_add_note)
         self.story_check.open_requested.connect(self.open_requested)
         self.story_check.jump_requested.connect(lambda position: self.select_range(position, position))
         self.refresh_chapters()
@@ -277,6 +277,8 @@ class ChaptersView(QWidget):
         toolbar.addAction(self.actions["story_check"])
         self.editor.zoom_changed.connect(
             lambda percent: self.actions["zoom_reset"].setText(f"{percent} %"))
+        self.editor.zoom_changed.connect(self._update_zoom_actions)
+        self._update_zoom_actions(self.editor.zoom_percent)
         self.actions["zoom_reset"].setText("100 %")
         self.actions["zoom_reset"].setProperty("overview_name", "Reset zoom")  # see shortcuts_dialog
         return toolbar
@@ -340,6 +342,11 @@ class ChaptersView(QWidget):
     @property
     def page_view_shown(self) -> bool:
         return self.text_stack.currentWidget() is self.page_view
+
+    def _update_zoom_actions(self, percent: int) -> None:
+        self.actions["zoom_in"].setEnabled(percent < ZOOM_MAX)
+        self.actions["zoom_out"].setEnabled(percent > ZOOM_MIN)
+        self.actions["zoom_reset"].setEnabled(percent != 100)
 
     def zoom_by(self, step: int) -> None:
         if step > 0:
@@ -739,8 +746,10 @@ class ChaptersView(QWidget):
                 action.setEnabled(self.document.isUndoAvailable())
             elif key == "redo":
                 action.setEnabled(self.document.isRedoAvailable())
-            elif key in ("cut", "add_note"):
+            elif key == "cut":
                 action.setEnabled(cursor.hasSelection())
+            elif key == "add_note":
+                action.setEnabled(self.note_range_at() is not None)
             else:
                 action.setEnabled(True)
         self.style_combo.setEnabled(not read_only)
@@ -778,12 +787,27 @@ class ChaptersView(QWidget):
             places[note_id] = (self.chapter_index.index_at(start), start)
         return places
 
-    def add_note(self) -> None:
+    def note_range_at(self, position: int | None = None) -> tuple[int, int] | None:
+        """What a new note would be on: the selection, else the word at position (or at the cursor)."""
         cursor = self.editor.textCursor()
-        if not cursor.hasSelection() or self.read_only:
+        if cursor.hasSelection() and (position is None or cursor.selectionStart() <= position <= cursor.selectionEnd()):
+            return cursor.selectionStart(), cursor.selectionEnd()
+        word = QTextCursor(self.document)
+        word.setPosition(cursor.position() if position is None else position)
+        word.select(QTextCursor.SelectionType.WordUnderCursor)
+        return (word.selectionStart(), word.selectionEnd()) if word.selectedText().strip() else None
+
+    def _update_add_note(self) -> None:
+        self.actions["add_note"].setEnabled(not self.read_only and self.note_range_at() is not None)
+
+    def add_note(self, position: int | None = None) -> None:
+        if isinstance(position, bool):  # the action's “checked” argument, not a position
+            position = None
+        found = None if self.read_only else self.note_range_at(position)
+        if found is None:
             return
         self.left_tabs.setCurrentWidget(self.notes_panel)
-        self.notes_panel.add_note(cursor.selectionStart(), cursor.selectionEnd())
+        self.notes_panel.add_note(*found)
 
     def open_note(self, note_id: str) -> None:
         self.left_tabs.setCurrentWidget(self.notes_panel)
@@ -851,10 +875,12 @@ class ChaptersView(QWidget):
             open_note = QAction(f"Open note: {(note.title if note else '') or 'Untitled note'}", menu)
             open_note.triggered.connect(lambda: self.open_note(note_id))
             menu.insertAction(first, open_note)
-        if self.editor.textCursor().hasSelection() and not self.read_only:
-            menu.insertAction(first, self.actions["add_note"])
-        if note_id is not None or self.editor.textCursor().hasSelection():
-            menu.insertSeparator(first)
+        add_note = QAction("Add &note…", menu)
+        add_note.setShortcut(self.actions["add_note"].shortcut())
+        add_note.setEnabled(not self.read_only and self.note_range_at(position) is not None)
+        add_note.triggered.connect(lambda: self.add_note(position))
+        menu.insertAction(first, add_note)
+        menu.insertSeparator(first)
         block = self.document.findBlock(position)
         entity_id = mention_at(block.text(), position - block.position(), self.story_check.story)
         if entity_id is not None:

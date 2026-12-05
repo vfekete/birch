@@ -64,7 +64,7 @@ class CharactersView(QWidget):
 
         self.arrange_button = arrange_button = QPushButton("Arrange in a circle")
         arrange_button.clicked.connect(self.graph.arrange_in_circle)
-        fit_button = QPushButton("Fit to window")
+        self.fit_button = fit_button = QPushButton("Fit to window")
         fit_button.clicked.connect(self.graph.fit)
         hint = QLabel("Drag a character to move it · Shift+drag to another character to connect them · "
                       "double-click a label to rename it · right-click for more · wheel to zoom")
@@ -94,6 +94,12 @@ class CharactersView(QWidget):
         self.graph.changed.connect(self.changed)
         self.graph.relationships_changed.connect(self.board.character_form.refresh_relationships)
         self.graph.character_activated.connect(self.open_card)
+        self.graph.rebuilt.connect(self._update_graph_buttons)
+
+    def _update_graph_buttons(self) -> None:
+        has_characters = bool(self.story.characters)
+        self.arrange_button.setEnabled(has_characters and not self.graph.read_only)
+        self.fit_button.setEnabled(has_characters)
 
     def set_story(self, story: Story) -> None:
         self.story = story
@@ -104,7 +110,7 @@ class CharactersView(QWidget):
     def set_read_only(self, read_only: bool) -> None:
         self.board.set_read_only(read_only)
         self.graph.set_read_only(read_only)
-        self.arrange_button.setEnabled(not read_only)
+        self._update_graph_buttons()
 
     def refresh(self) -> None:
         self.board.refresh()

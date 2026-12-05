@@ -290,6 +290,9 @@ class StoryCheckPanel(QWidget):
             index = combo.findData(current)
             combo.setCurrentIndex(index if index >= 0 else (1 if combo is self.second_combo and len(people) > 1 else 0))
             combo.blockSignals(False)
+        self.knower_combo.setEnabled(bool(people))
+        for combo in (self.first_combo, self.second_combo):
+            combo.setEnabled(len(people) > 1)
 
     def show_knowledge(self) -> None:
         self.knows_list.clear()

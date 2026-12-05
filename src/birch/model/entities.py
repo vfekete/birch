@@ -67,6 +67,7 @@ class Note:
     event_ids: list[str] = field(default_factory=list)
     inspiration_ids: list[str] = field(default_factory=list)
     check: bool = False  # the Story check looks at it (e.g. “these two should know each other by now”)
+    color: str = ""  # “#rrggbb”, its marker in the text; "" = not given yet
     id: str = field(default_factory=new_id)
 
     def links(self) -> list[str]:

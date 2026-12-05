@@ -54,6 +54,7 @@ class PageView(QAbstractScrollArea):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_InputMethodEnabled)
         self.viewport().setCursor(Qt.CursorShape.IBeamCursor)
+        self.viewport().setMouseTracking(True)  # hovering a note's dot underlines its passage
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         self._caret_on = True
@@ -280,7 +281,7 @@ class PageView(QAbstractScrollArea):
             layout.draw(painter, context)
             paint_delimiters(painter, self.document, self.editor.delimiter_style, clip, text_color, font,
                              (start, end))
-            paint_note_marks(painter, self.document, clip, self.editor.note_marks, is_dark_palette(palette))
+            paint_note_marks(painter, self.document, clip, self.editor.note_marks, is_dark_palette(palette), zoom)
             paint_misspellings(painter, self.document, clip, self.editor.spelling, zoom)
             painter.restore()
         if self.hasFocus() and self._caret_on and not self.editor.textCursor().hasSelection():
@@ -377,8 +378,18 @@ class PageView(QAbstractScrollArea):
         cursor.setPosition(self.position_at(point), mode)
         self.editor.setTextCursor(cursor)
 
+    def _note_marker_at(self, point: QPointF) -> str | None:
+        marks = self.editor.note_marks
+        if marks is None or not marks.cursors or self.paginator.page_count() == 0:
+            return None
+        return marks.marker_at(self.document_point(point), self.zoom)
+
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() != Qt.MouseButton.LeftButton:
+            return
+        note_id = self._note_marker_at(event.position())
+        if note_id is not None and self.editor.note_clicked is not None:
+            self.editor.note_clicked(note_id)
             return
         keep = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
         self._place_cursor(event.position(), keep)
@@ -388,6 +399,15 @@ class PageView(QAbstractScrollArea):
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         if self._selecting and event.buttons() & Qt.MouseButton.LeftButton:
             self._place_cursor(event.position(), True)
+        elif not event.buttons() and self.editor.note_marks is not None:
+            note_id = self._note_marker_at(event.position())
+            self.editor.note_marks.hover(note_id)
+            self.viewport().setCursor(Qt.CursorShape.PointingHandCursor if note_id else Qt.CursorShape.IBeamCursor)
+
+    def leaveEvent(self, event) -> None:
+        if self.editor.note_marks is not None:
+            self.editor.note_marks.hover(None)
+        super().leaveEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         self._selecting = False

@@ -473,3 +473,15 @@ def test_selected_things_get_a_tinted_background(qapp):
     base = palette.color(QPalette.ColorRole.Base)
     assert selected_fill(palette) != base
     assert selected_fill(palette, base) == selected_fill(palette)
+
+
+def test_timeline_buttons_that_cannot_act_are_off(qtbot):
+    view = make_view(qtbot, Story())
+    assert not view.fit_button.isEnabled()  # no boxes
+    assert not view.compare_combo.isEnabled()  # only one variant
+    view.graph.add_node(1, 0)
+    assert view.fit_button.isEnabled()
+    view.graph.set_pixels_per_unit(10_000)
+    assert not view.zoom_in_button.isEnabled() and view.zoom_out_button.isEnabled()
+    view.duplicate_variant()
+    assert view.compare_combo.isEnabled()

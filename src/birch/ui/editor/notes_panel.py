@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QFont
+from PySide6.QtCore import QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPalette
 from PySide6.QtWidgets import (
     QCheckBox,
     QHBoxLayout,
@@ -17,13 +17,17 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QSplitter,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QVBoxLayout,
     QWidget,
 )
 
 from birch.model.entities import Note
 from birch.model.story import Story
-from birch.ui.editor.note_marks import NoteMarks
+from birch.ui.editor.note_marks import NoteMarks, give_colors
+from birch.ui.theme import selected_fill
 
 ID_ROLE = Qt.ItemDataRole.UserRole
 LINK_KINDS = (("Characters", "characters", "character_ids", "name"), ("Places", "places", "place_ids", "name"),
@@ -85,6 +89,53 @@ class LinkChecklist(QListWidget):
                 self.item(row).setCheckState(Qt.CheckState.Checked if ticked else Qt.CheckState.Unchecked)
 
 
+NOTE_ROW_PADDING = 6
+NOTE_DOT = 10
+
+
+class NoteDelegate(QStyledItemDelegate):
+    """A note in the list: its colour dot, the title, and the chapter with the start of the passage."""
+
+    def __init__(self, panel: NotesPanel) -> None:
+        super().__init__(panel)
+        self.panel = panel
+
+    def sizeHint(self, option: QStyleOptionViewItem, index) -> QSize:
+        metrics = QFontMetrics(option.font)
+        return QSize(100, 2 * metrics.height() + 2 * NOTE_ROW_PADDING + 2)
+
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index) -> None:
+        note = self.panel.story.note(index.data(ID_ROLE))
+        if note is None:
+            return
+        palette = option.palette
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = option.rect
+        painter.fillRect(rect, selected_fill(palette) if selected else palette.color(QPalette.ColorRole.Base))
+        metrics = QFontMetrics(option.font)
+        top = rect.top() + NOTE_ROW_PADDING
+        dot = QRectF(rect.left() + NOTE_ROW_PADDING, top + (metrics.height() - NOTE_DOT) / 2, NOTE_DOT, NOTE_DOT)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(note.color or "orange"))
+        painter.drawEllipse(dot)
+        left = int(dot.right()) + NOTE_ROW_PADDING
+        width = rect.right() - left - NOTE_ROW_PADDING
+        title_font = QFont(option.font)
+        title_font.setBold(True)
+        painter.setFont(title_font)
+        painter.setPen(palette.color(QPalette.ColorRole.Text))
+        title = (note.title or "Untitled note") + ("  ✓" if note.check else "")
+        painter.drawText(QRect(left, top, width, metrics.height()), Qt.AlignmentFlag.AlignLeft,
+                         QFontMetrics(title_font).elidedText(title, Qt.TextElideMode.ElideRight, width))
+        painter.setFont(option.font)
+        painter.setPen(palette.color(QPalette.ColorRole.PlaceholderText))
+        painter.drawText(QRect(left, top + metrics.height() + 2, width, metrics.height()), Qt.AlignmentFlag.AlignLeft,
+                         metrics.elidedText(self.panel.second_line(note), Qt.TextElideMode.ElideRight, width))
+        painter.restore()
+
+
 class NoteList(QListWidget):
     delete_pressed = Signal()
 
@@ -116,8 +167,8 @@ class NotesPanel(QWidget):
         self.filter_edit.textChanged.connect(self.apply_filter)
         self.list = NoteList()
         self.list.delete_pressed.connect(self.delete_current)
-        self.list.setWordWrap(True)
-        self.list.setAlternatingRowColors(True)
+        self.list.setUniformItemSizes(True)
+        self.list.setItemDelegate(NoteDelegate(self))
         self.list.currentItemChanged.connect(self._current_changed)
         self.list.itemActivated.connect(lambda _item: self.go_to_passage())
         self.empty_label = QLabel("No notes yet. Select some text and choose Add note (Ctrl+Alt+M), "
@@ -128,9 +179,9 @@ class NotesPanel(QWidget):
         self.title_edit = QLineEdit()
         self.title_edit.setPlaceholderText("Title, e.g. Anna and Ben should know each other")
         self.title_edit.textEdited.connect(self._edited)
-        self.passage_label = QLabel()
-        self.passage_label.setWordWrap(True)
-        self.passage_label.setEnabled(False)
+        self.lost_label = QLabel("Its passage was removed from the text; the note stays at that place.")
+        self.lost_label.setWordWrap(True)
+        self.lost_label.setEnabled(False)
         self.text_edit = QPlainTextEdit()
         self.text_edit.setPlaceholderText("What you don't know yet, what this should lead to…")
         self.text_edit.textChanged.connect(self._edited)
@@ -154,7 +205,7 @@ class NotesPanel(QWidget):
         form_layout = QVBoxLayout(self.form)
         form_layout.setContentsMargins(0, 0, 0, 0)
         form_layout.addWidget(self.title_edit)
-        form_layout.addWidget(self.passage_label)
+        form_layout.addWidget(self.lost_label)
         form_layout.addWidget(self.text_edit, 2)
         form_layout.addWidget(QLabel("About"))
         form_layout.addWidget(self.links, 2)
@@ -220,6 +271,8 @@ class NotesPanel(QWidget):
         item.setText(self._item_text(note))
         links = self.link_names(note)
         tip = note.text.strip() or "No text yet."
+        if note.check:
+            tip += "\n\n✓ Checked in the Story check."
         if links:
             tip += "\n\nAbout: " + ", ".join(links)
         if self.marks.is_lost(note.id):
@@ -237,19 +290,22 @@ class NotesPanel(QWidget):
             note = self.story.note(item.data(ID_ROLE))
             item.setHidden(bool(needle) and (note is None or needle not in self.search_text(note)))
 
-    def _item_text(self, note: Note) -> str:
+    def second_line(self, note: Note) -> str:
         found = self.marks.range(note.id) or (note.start, note.end)
-        excerpt = " ".join(self.passage_text(*found).split())
-        if len(excerpt) > EXCERPT_LENGTH:
-            excerpt = excerpt[:EXCERPT_LENGTH - 1] + "…"
-        check = "  ✓ in the Story check" if note.check else ""
         if self.marks.is_lost(note.id):
-            check += "  · passage removed"
-        return f"{note.title or 'Untitled note'}{check}\n{self.chapter_title_at(found[0])} · “{excerpt}”"
+            return f"{self.chapter_title_at(found[0])} · passage removed"
+        excerpt = " ".join(self.passage_text(*found).split())[:EXCERPT_LENGTH * 2]
+        return f"{self.chapter_title_at(found[0])} · “{excerpt}”"
+
+    def _item_text(self, note: Note) -> str:
+        """For filtering and accessibility; the delegate draws the row."""
+        return f"{note.title or 'Untitled note'}\n{self.second_line(note)}"
 
     def add_note(self, start: int, end: int) -> Note:
         note = Note(start=start, end=end)
         self.story.notes.append(note)
+        give_colors(self.story.notes)
+        self.marks.colors[note.id] = QColor(note.color)
         self.marks.add(note.id, start, end)
         self.refresh(select_id=note.id)
         self.title_edit.setFocus()
@@ -304,10 +360,10 @@ class NotesPanel(QWidget):
             self.text_edit.setPlainText(note.text)
         self.check_box.setChecked(note.check)
         self.links.show_note(self.story, note)
-        found = self.marks.range(note.id) or (note.start, note.end)
-        passage = " ".join(self.passage_text(*found).split())
-        self.passage_label.setText(f"On: “{passage[:200]}{'…' if len(passage) > 200 else ''}”"
-                                   if passage else "The passage was deleted; the note stays at that place.")
+        lost = self.marks.is_lost(note.id)
+        self.lost_label.setVisible(lost)
+        self.go_button.setEnabled(not lost)
+        self.go_button.setToolTip("Its passage was removed" if lost else "Select the passage in the text")
         self._filling = False
 
     def _edited(self) -> None:
@@ -320,4 +376,5 @@ class NotesPanel(QWidget):
         item = self.list.currentItem()
         if item is not None:
             self._fill_item(item, self.note)
+            self.list.viewport().update()
         self.changed.emit()

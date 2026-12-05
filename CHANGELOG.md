@@ -4,8 +4,13 @@ Follows [semantic versioning](https://semver.org).
 
 ## 1.1.0 — Notes on passages, read-only
 - Notes on the manuscript: select some text, then Edit → Add note
-  (Ctrl+Alt+M) or right-click → Add note. The passage gets a highlighter
-  background (stronger for the note you're looking at).
+  (Ctrl+Alt+M) or right-click → Add note; without a selection the note is
+  on the word under the cursor (or the one right-clicked).
+  - Every note has its own colour. A small dot in that colour marks where
+    its passage starts (several notes on the same words get dots side by
+    side); the text itself keeps its background. Hovering a dot underlines
+    the whole passage with a dashed line in the note's colour, as does
+    selecting the note; clicking the dot opens the note.
   - A Notes tab beside Chapters lists every note in text order with its
     chapter and words; the note has a title, your text, links to
     characters, places, events and inspirations, Go to passage and Delete.
@@ -17,10 +22,11 @@ Follows [semantic versioning](https://semver.org).
     with Undo. Cut and paste of text carries its notes along; copy and paste
     doesn't move them. They are saved with the story (not inside the
     manuscript text, so exports don't change).
-  - The Notes tab has a filter (title, text, passage, linked names), the
-    Delete key (asks first when the note has a title or text), and a
-    tooltip with the note's text and links; a note whose passage was
-    removed says so.
+  - The Notes tab: each note with its colour dot, title and the start of its
+    passage; a filter (title, text, passage, linked names), the Delete key
+    (asks first when the note has a title or text), and a tooltip with the
+    note's text and links. A note whose passage was removed says so, and
+    its Go to passage is off.
   - Story check → Chapter: the notes in this chapter; double-click opens one.
   - “Check in the Story check”: a ticked note with two or more characters
     warns when they haven't met by that chapter's story time (“Anna and Ben
@@ -33,6 +39,11 @@ Follows [semantic versioning](https://semver.org).
   makes an editable copy. Everything can still be read, searched, copied,
   exported and checked.
 - The Story check's first tab is now called “Chapter”.
+- Controls that can't do anything at the moment are off: Zoom in/out at
+  the limits and Reset zoom at 100 %, the timeline's Fit (no boxes), −/+
+  (zoom limits) and Compare with (one variant), Arrange and Fit on an empty
+  relationships graph, Fit on an empty chapters graph, and the Story
+  check's character pickers without characters.
 
 ## 1.0.0 — Polish
 - Help → Keyboard shortcuts (F1): every shortcut from the menus and every

@@ -324,6 +324,7 @@ class TimelineGraph(QGraphicsView):
     edit_requested = Signal(object)  # double-clicked TimelineNode
     open_requested = Signal(str)  # an event id
     message = Signal(str)
+    rebuilt = Signal()  # boxes or zoom changed: what the buttons can do may have changed
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -422,6 +423,7 @@ class TimelineGraph(QGraphicsView):
             self.items[selected.id].setSelected(True)
         else:
             self.node_selected.emit(None)
+        self.rebuilt.emit()
 
     def node_key(self, node: TimelineNode) -> str:
         """What makes boxes of two variants “the same”: the event, else the title."""

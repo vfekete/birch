@@ -246,6 +246,7 @@ class RelationshipGraph(QGraphicsView):
     changed = Signal()
     relationships_changed = Signal()
     character_activated = Signal(str)
+    rebuilt = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -320,6 +321,7 @@ class RelationshipGraph(QGraphicsView):
             hint.setPos(-hint.boundingRect().width() / 2, 0)
         self._update_scene_rect()
         self._rebuilding = False
+        self.rebuilt.emit()
 
     def _place_new_characters(self) -> None:
         positions = self.positions

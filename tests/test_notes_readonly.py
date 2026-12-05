@@ -1,6 +1,6 @@
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtWidgets import QApplication, QMessageBox
 from PySide6.QtGui import QTextCursor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QGraphicsItem
@@ -54,7 +54,10 @@ def test_notes_are_saved_and_unlinked(tmp_path):
 def test_adding_a_note_marks_the_passage(view):
     story, anna, ben = story_with_people()
     view.notes_panel.set_story(story)
-    assert not view.actions["add_note"].isEnabled()
+    view.select_range(*[passage(view, "walks")[0] + 1] * 2)
+    assert view.note_range_at() == passage(view, "walks")  # no selection: the word at the cursor
+    view.select_range(1, 1)  # inside the heading “One”
+    assert view.note_range_at() == passage(view, "One")
     start, end = passage(view, "the river")
     view.select_range(start, end)
     assert view.actions["add_note"].isEnabled()
@@ -62,7 +65,8 @@ def test_adding_a_note_marks_the_passage(view):
     note = story.notes[0]
     assert view.left_tabs.currentWidget() is view.notes_panel
     assert view.note_marks.range(note.id) == (start, end)
-    assert "the river" in view.notes_panel.passage_label.text()
+    assert note.color and not view.notes_panel.lost_label.isVisibleTo(view.notes_panel)
+    assert view.notes_panel.go_button.isEnabled()
     QTest.keyClicks(view.notes_panel.title_edit, "Who is waiting")
     assert note.title == "Who is waiting"
     view.notes_panel.links.set_ticked(ben.id, True)
@@ -318,3 +322,65 @@ def test_notes_list_filter_delete_key_and_story_check(three, monkeypatch):
     assert bridge in three.notes_panel.story.notes
     QTest.keyClick(three.notes_panel.list, Qt.Key.Key_Delete)
     assert three.notes_panel.story.notes == [river]
+
+
+# --- markers, colours and disabled controls ---------------------------------------------------
+
+def test_every_note_gets_its_own_colour_and_a_marker(three):
+    from birch.ui.editor.note_marks import give_colors
+    river, same, bridge = noted(three, "the river"), noted(three, "the river alone"), noted(three, "the bridge")
+    assert len({river.color, same.color, bridge.color}) == 3
+    markers = dict((note_id, rect) for rect, note_id in three.note_marks.markers())
+    assert markers[river.id].top() == markers[same.id].top()  # same start: side by side
+    assert markers[river.id].left() != markers[same.id].left()
+    old = [Note(), Note(color=river.color)]
+    give_colors(old)
+    assert old[0].color and old[0].color != river.color
+
+
+def test_hovering_a_marker_underlines_and_clicking_opens_the_note(three):
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QMouseEvent
+    river, _second_marker = noted(three, "the river"), noted(three, "the bridge")
+    three.left_tabs.setCurrentWidget(three.chapter_panel)
+    rect = dict((note_id, rect) for rect, note_id in three.note_marks.markers())[river.id]
+    editor = three.editor
+    point = QPointF(rect.center().x() - editor.horizontalScrollBar().value(),
+                    rect.center().y() - editor.verticalScrollBar().value())
+    move = QMouseEvent(QEvent.Type.MouseMove, point, point, Qt.MouseButton.NoButton, Qt.MouseButton.NoButton,
+                       Qt.KeyboardModifier.NoModifier)
+    QApplication.sendEvent(editor.viewport(), move)
+    assert three.note_marks.hovered == river.id
+    QTest.mouseClick(editor.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point.toPoint())
+    assert three.left_tabs.currentWidget() is three.notes_panel and three.notes_panel.note is river
+    editor.grab()  # paints markers and the dashed underline
+
+
+def test_go_to_passage_is_off_when_the_passage_is_gone(three):
+    bridge = noted(three, "the bridge")
+    assert three.notes_panel.go_button.isEnabled()
+    three.select_range(*passage(three, "waits at the bridge."))
+    three.editor.textCursor().removeSelectedText()
+    three.notes_panel.refresh()
+    assert three.note_marks.is_lost(bridge.id)
+    assert not three.notes_panel.go_button.isEnabled() and three.notes_panel.lost_label.isVisibleTo(three)
+
+
+def test_right_click_adds_a_note_on_the_clicked_word(three, monkeypatch):
+    menus = []
+    monkeypatch.setattr(three, "exec_menu", lambda menu, _position: menus.append(menu))
+    three.show_context_menu(passage(three, "sleeps")[0] + 2, None)
+    action = next(item for item in menus[0].actions() if item.text() == "Add &note…")
+    assert action.isEnabled()
+    action.trigger()
+    note = three.notes_panel.story.notes[0]
+    assert three.passage_text(*three.note_marks.range(note.id)) == "sleeps"
+
+
+def test_controls_that_cannot_act_are_off(three):
+    actions = three.actions
+    assert not actions["zoom_reset"].isEnabled() and actions["zoom_in"].isEnabled()
+    three.editor.set_zoom(300)
+    assert not actions["zoom_in"].isEnabled() and actions["zoom_reset"].isEnabled()
+    three.editor.set_zoom(25)
+    assert not actions["zoom_out"].isEnabled()
