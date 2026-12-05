@@ -9,7 +9,7 @@ from birch.storage.birch_file import load_story, save_story
 from birch.ui.boards.events_board import EventsBoard
 from birch.ui.graph.chapters_graph import MISSING
 from birch.ui.graph.time_axis import span_label, tick_step, time_label
-from birch.ui.graph.timeline_graph import LANE_HEIGHT, TimelineNodeItem, free_lane
+from birch.ui.graph.timeline_graph import LANE_HEIGHT, free_lane
 from birch.ui.main_window import MainWindow
 from birch.ui.timeline_view import CHAPTERS_TAB, VARIANT_SETTING, TimelineView
 
