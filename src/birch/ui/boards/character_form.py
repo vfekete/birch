@@ -163,6 +163,7 @@ class CharacterForm(EntityForm):
         self.fields.addRow("Birthplace", self.birthplace_combo)
         self.fields.addRow("Nature", self.nature_edit)
         self.fields.addRow("Notes", self.notes_edit)
+        self.add_gallery()
 
         relationships_title = QLabel("<b>Relationships</b>")
         self.add_relationship_button = QPushButton("Add relationship")

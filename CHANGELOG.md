@@ -2,6 +2,19 @@
 
 Follows [semantic versioning](https://semver.org).
 
+## 1.2.0 — Galleries
+- Characters, places and inspirations have a gallery: several pictures,
+  each with a caption (in disguise, as a child, at night, …).
+  - Add pictures… (several at once) or drop image files on the gallery;
+    they're kept at up to 1600 px, so they're worth looking at.
+  - Click a thumbnail to edit its caption; ◀ ▶ reorder, ✕ (or Delete)
+    removes, “Use as card picture” puts it on the card.
+  - Double-click (or View) shows it large, with Previous / Next (← →).
+  - Turning an inspiration into a character or place takes its gallery
+    along. In read-only mode the gallery can be looked at, not changed.
+- A picture can be both the card picture and in the gallery (stored once);
+  pictures nothing shows any more are left out when the story is saved.
+
 ## 1.1.0 — Notes on passages, read-only
 - Notes on the manuscript: select some text, then Edit → Add note
   (Ctrl+Alt+M) or right-click → Add note; without a selection the note is

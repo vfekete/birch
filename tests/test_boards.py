@@ -209,7 +209,7 @@ def test_promote_inspiration_to_each_kind(qtbot, tmp_path):
     event = board.promote("event")
     assert story.events[-1] is event and event.title == "Rain"
     story.remove_character(character.id)
-    assert character.picture not in story.pictures and idea.picture in story.pictures
+    assert character.picture not in story.used_pictures() and idea.picture in story.used_pictures()
 
 
 # --- main window -----------------------------------------------------------------------

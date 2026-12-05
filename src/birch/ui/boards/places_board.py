@@ -49,6 +49,7 @@ class PlaceForm(EntityForm):
         self.fields.addRow("Description", self.description_edit)
         self.fields.addRow("Details", self.details_edit)
         self.fields.addRow("Characters", self.characters_list)
+        self.add_gallery()
         self.links_label = link_label()
         self.links_label.linkActivated.connect(self.open_requested)
         self.content_layout.addWidget(self.links_label)

@@ -6,7 +6,7 @@ from PySide6.QtCore import QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
 
-from birch.model.entities import Character, Event, Inspiration, Place
+from birch.model.entities import Character, Event, GalleryPicture, Inspiration, Place
 from birch.model.serialization import new_id
 from birch.ui.boards.entity_board import Card, EntityBoard
 from birch.ui.boards.entity_form import EntityForm
@@ -44,6 +44,7 @@ class InspirationForm(EntityForm):
         self.fields.addRow("Tags", self.tags_field)
         self.fields.addRow("Link", link_row)
         self.fields.addRow("Notes", self.notes_edit)
+        self.add_gallery()
 
         promote_row = QHBoxLayout()
         promote_row.addWidget(QLabel("Turn into a"))
@@ -132,6 +133,9 @@ class InspirationsBoard(EntityBoard):
             extension = inspiration.picture.rsplit(".", 1)[-1]
             created.picture = f"{created.id}-{new_id()[:8]}.{extension}"
             self.story.pictures[created.picture] = self.story.pictures[inspiration.picture]
+        if hasattr(created, "gallery"):
+            created.gallery = [GalleryPicture(picture=item.picture, caption=item.caption)
+                               for item in inspiration.gallery]  # the images themselves are shared
         getattr(self.story, PROMOTION_KINDS[kind]).append(created)
         inspiration.promoted_to = created.id
         self.update_card(inspiration)

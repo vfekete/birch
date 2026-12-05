@@ -28,7 +28,17 @@ from PySide6.QtGui import (  # noqa: E402
 )
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from birch.model import Character, Event, Inspiration, Place, Relationship, Timeline, TimelineEdge, TimelineNode  # noqa: E402
+from birch.model import (  # noqa: E402
+    Character,
+    Event,
+    GalleryPicture,
+    Inspiration,
+    Place,
+    Relationship,
+    Timeline,
+    TimelineEdge,
+    TimelineNode,
+)
 from birch.model.story import Story  # noqa: E402
 from birch.storage.birch_file import save_story  # noqa: E402
 from birch.ui.boards.pictures import encode_picture  # noqa: E402
@@ -173,6 +183,12 @@ def build_story() -> Story:
                               birthplace_id=places[index % 6].id if index % 3 != 2 else None,
                               nature=paragraph(1, 2) if index % 4 != 3 else "", notes=paragraph(2, 6))
         characters.append(character)
+    for caption, hue in (("in disguise", 20), ("as a child", 160), ("", 260)):  # one without a caption
+        data, extension = picture(1200, 900, hue)
+        name = f"{characters[0].id}-{hue}.{extension}"
+        story.pictures[name] = data
+        characters[0].gallery.append(GalleryPicture(picture=name, caption=caption))
+    characters[1].gallery.append(GalleryPicture(picture=characters[1].picture, caption="the card picture, shared"))
     characters[0].aliases = ["Annie", "Miss Lorem"]
     characters[3].aliases = ["the Russian"]
     places[0].aliases = ["the café"]
@@ -219,6 +235,12 @@ def build_story() -> Story:
         inspirations.append(inspiration)
     for index in (0, 3):
         attach(story, inspirations[index], picture(800, 800, 300 - index * 50))
+    for owner, caption, hue in ((places[0], "at night", 220), (places[0], "from the river", 90),
+                                (inspirations[0], "the tram, rain", 300)):
+        data, extension = picture(1000, 700, hue)
+        name = f"{owner.id}-{hue}.{extension}"
+        story.pictures[name] = data
+        owner.gallery.append(GalleryPicture(picture=name, caption=caption))
     inspirations[1].promoted_to = characters[11].id
     inspirations[2].promoted_to = places[7].id
     story.inspirations = inspirations

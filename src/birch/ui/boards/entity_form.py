@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QCheckBox, QFormLayout, QLabel, QLineEdit, QPlainT
 from birch.model.story import Story
 from birch.ui.boards.entity_board import Card
 from birch.ui.boards.fields import ChapterChecklist, CharacterChecklist, PictureField, PlaceCombo, TagsEdit
+from birch.ui.boards.gallery import GalleryField
 from birch.ui.boards.pictures import PixmapCache
 
 TITLE_ATTRIBUTES = ("name", "title")
@@ -28,6 +29,7 @@ class EntityForm(QWidget):
         self.pixmaps = PixmapCache()
         self.chapter_titles = lambda: []  # the manuscript's chapter titles, set by the main window
         self.picture_field: PictureField | None = None
+        self.gallery: GalleryField | None = None
         self.read_only = False
         self._loading = False
         self._bindings: list[tuple[QWidget, str]] = []
@@ -63,6 +65,19 @@ class EntityForm(QWidget):
         self.picture_field.changed.connect(lambda: self.edited.emit(self.entity))
         self.content_layout.insertWidget(0, self.picture_field)
         return self.picture_field
+
+    def add_gallery(self) -> GalleryField:
+        """Adds the gallery where the form's content is now (subclasses call it at the right place)."""
+        self.gallery = GalleryField(self.pixmaps)
+        self.gallery.changed.connect(self._gallery_changed)
+        self.content_layout.addSpacing(8)
+        self.content_layout.addWidget(self.gallery)
+        return self.gallery
+
+    def _gallery_changed(self) -> None:
+        if self.picture_field is not None:
+            self.picture_field.refresh()  # “Use as card picture”
+        self.edited.emit(self.entity)
 
     def line_edit(self, attribute: str, placeholder: str = "") -> QLineEdit:
         edit = QLineEdit()
@@ -129,6 +144,8 @@ class EntityForm(QWidget):
                 self._fill(widget, getattr(entity, attribute))
             if self.picture_field is not None:
                 self.picture_field.show_entity(self.story, entity)
+            if self.gallery is not None:
+                self.gallery.show_entity(self.story, entity)
         self.fill_extra(entity)
         self._loading = False
 
@@ -170,6 +187,8 @@ class EntityForm(QWidget):
             self.picture_field.choose_button.setEnabled(not read_only)
             self.picture_field.remove_button.setEnabled(not read_only and bool(
                 self.entity is not None and self.entity.picture))
+        if self.gallery is not None:
+            self.gallery.set_read_only(read_only)
         self.extra_read_only(read_only)
 
     def extra_read_only(self, read_only: bool) -> None:

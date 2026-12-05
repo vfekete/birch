@@ -8,6 +8,15 @@ from birch.model.serialization import new_id
 
 
 @dataclass
+class GalleryPicture:
+    """One picture in a gallery: the image's name inside the .birch file and what it shows."""
+
+    picture: str = ""
+    caption: str = ""
+    id: str = field(default_factory=new_id)
+
+
+@dataclass
 class Character:
     name: str = ""
     age: str = ""
@@ -17,6 +26,7 @@ class Character:
     notes: str = ""
     picture: str = ""  # name of the image inside the .birch file, "" = none
     aliases: list[str] = field(default_factory=list)  # other names the text uses (“the Count”)
+    gallery: list[GalleryPicture] = field(default_factory=list)  # e.g. in disguise, as a child
     id: str = field(default_factory=new_id)
 
 
@@ -28,6 +38,7 @@ class Place:
     character_ids: list[str] = field(default_factory=list)
     picture: str = ""
     aliases: list[str] = field(default_factory=list)
+    gallery: list[GalleryPicture] = field(default_factory=list)
     id: str = field(default_factory=new_id)
 
 
@@ -50,6 +61,7 @@ class Inspiration:
     tags: list[str] = field(default_factory=list)
     link: str = ""
     picture: str = ""
+    gallery: list[GalleryPicture] = field(default_factory=list)
     promoted_to: str = ""  # id of the character, place or event made from it
     id: str = field(default_factory=new_id)
 

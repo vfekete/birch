@@ -51,7 +51,7 @@ def test_removing_a_character_removes_every_reference():
     assert [item.kind for item in story.relationships] == ["parent"]
     assert story.places[0].character_ids == [ben.id]
     assert story.events[0].character_ids == []
-    assert story.pictures == {}
+    assert story.used_pictures() == {}  # not saved any more
 
 
 def test_pictures_round_trip_and_unused_ones_are_dropped(tmp_path):
@@ -179,11 +179,11 @@ def test_picture_is_scaled_stored_and_removed(qtbot, tmp_path):
     first = anna.picture
     assert form.picture_field.set_picture_from_file(write_image(tmp_path / "clear.png", 50, 50, alpha=True))
     assert anna.picture.endswith(".png")
-    assert first not in story.pictures
+    assert first not in story.used_pictures()
 
     form.picture_field.remove_button.click()
     assert anna.picture == ""
-    assert story.pictures == {}
+    assert story.used_pictures() == {}  # not saved any more
 
 
 def test_unreadable_picture_is_reported(qtbot, tmp_path, monkeypatch):

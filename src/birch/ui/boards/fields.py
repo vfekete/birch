@@ -116,8 +116,7 @@ class PictureField(QWidget):
             self.changed.emit()
 
     def _drop_picture(self) -> None:
-        if self.entity.picture:
-            self.story.pictures.pop(self.entity.picture, None)
+        # The image itself stays in story.pictures: the gallery may show it too; saving drops unused ones.
         self.entity.picture = ""
 
 

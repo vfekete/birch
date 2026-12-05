@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from birch.model.entities import Character, Event, Inspiration, Note, Place, Relationship
+from birch.model.entities import Character, Event, GalleryPicture, Inspiration, Note, Place, Relationship
 from birch.model.serialization import from_dict, to_dict
 from birch.model.timeline import Timeline
 
@@ -16,6 +16,7 @@ ENTITY_TYPES = {
     "relationships": Relationship,
     "notes": Note,
 }
+WITH_GALLERY = ("characters", "places", "inspirations")
 
 
 @dataclass
@@ -105,15 +106,19 @@ class Story:
         for note in self.notes:
             for key in ("character_ids", "place_ids", "event_ids", "inspiration_ids"):
                 setattr(note, key, [item for item in getattr(note, key) if item != removed.id])
-        if getattr(removed, "picture", ""):
-            self.pictures.pop(removed.picture, None)
+        # Its pictures aren't written with the next save (see used_pictures); another entity may share one.
         for inspiration in self.inspirations:
             if inspiration.promoted_to == removed.id:
                 inspiration.promoted_to = ""
 
     def used_pictures(self) -> dict[str, bytes]:
-        names = {item.picture for key in ("characters", "places", "inspirations")
-                 for item in getattr(self, key) if item.picture}
+        """Pictures something still shows (card or gallery); only these are saved."""
+        names = set()
+        for key in WITH_GALLERY:
+            for item in getattr(self, key):
+                if item.picture:
+                    names.add(item.picture)
+                names.update(picture.picture for picture in item.gallery if picture.picture)
         return {name: data for name, data in self.pictures.items() if name in names}
 
     def entities_to_dict(self) -> dict:
@@ -121,7 +126,8 @@ class Story:
 
     def load_entities(self, data: dict) -> None:
         for key, item_type in ENTITY_TYPES.items():
-            setattr(self, key, [from_dict(item_type, item) for item in data.get(key, [])])
+            nested = {"gallery": GalleryPicture} if key in WITH_GALLERY else None
+            setattr(self, key, [from_dict(item_type, item, nested) for item in data.get(key, [])])
 
     def timelines_to_list(self) -> list[dict]:
         return [timeline.to_dict() for timeline in self.timelines]

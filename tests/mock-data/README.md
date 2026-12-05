@@ -38,6 +38,8 @@ A Lorem Ipsum story that also covers what a real book doesn't:
 - 13 characters (one unnamed) with JPEG and transparent PNG pictures, free-
   text ages and dates, and 15 relationships (both ways, one way, several
   between the same two, one without a kind).
+- Galleries: Anna Lorem (in disguise, as a child, one without a caption), Ben
+  Ipsum (his card picture shared), Café Lorem and one inspiration.
 - 9 places, 16 events (used and not, linked to chapters, one to a chapter
   that no longer exists), 8 inspirations (tags, links, pictures, two
   turned into a character and a place).

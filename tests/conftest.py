@@ -31,4 +31,5 @@ def no_unexpected_dialogs(monkeypatch):
     for name in ("question", "critical", "warning", "information"):
         monkeypatch.setattr(QMessageBox, name, unexpected)
     monkeypatch.setattr(QFileDialog, "getOpenFileName", unexpected)
+    monkeypatch.setattr(QFileDialog, "getOpenFileNames", unexpected)
     monkeypatch.setattr(QFileDialog, "getSaveFileName", unexpected)
