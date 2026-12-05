@@ -111,12 +111,12 @@ class NodeForm(EntityForm):
         self.event_combo.setCurrentIndex(max(self.event_combo.findData(node.event_id), 0))
         event = self.story.event(node.event_id)
         self.open_event_button.setEnabled(event is not None)
-        self.new_event_button.setEnabled(event is None)
+        self.new_event_button.setEnabled(event is None and not self.read_only)
         self.title_edit.setPlaceholderText(event.title if event and event.title.strip()
                                            else "What happens (or leave empty to use the event's title)")
 
     def _span_edited(self) -> None:
-        if self._loading or self.entity is None:
+        if self._loading or self.entity is None or self.read_only:
             return
         start, end = self.start_spin.value(), self.end_spin.value()
         if end <= start:
@@ -134,7 +134,7 @@ class NodeForm(EntityForm):
 
     def new_event(self) -> Event | None:
         node: TimelineNode = self.entity
-        if node is None or self.story.event(node.event_id) is not None:
+        if node is None or self.read_only or self.story.event(node.event_id) is not None:
             return None
         event = Event(title=node.title, place_id=node.place_id, character_ids=list(node.character_ids),
                       notes=node.notes)
@@ -142,6 +142,12 @@ class NodeForm(EntityForm):
         self.set_value("event_id", event.id)
         self.show_entity(node)
         return event
+
+    def extra_read_only(self, read_only: bool) -> None:
+        for widget in (self.start_spin, self.end_spin, self.event_combo, self.delete_button):
+            widget.setEnabled(not read_only)
+        self.new_event_button.setEnabled(not read_only and self.entity is not None
+                                         and self.story.event(self.entity.event_id) is None)
 
     def focus_title(self) -> None:
         self.title_edit.setFocus()
@@ -160,6 +166,7 @@ class TimelineView(QWidget):
         super().__init__(parent)
         self.story = Story()
         self.chapter_titles: Callable[[], list[str]] = lambda: []
+        self.read_only = False
         self._filling = False
         self._fit_pending = False  # fit once the view is shown at its real size
 
@@ -296,6 +303,18 @@ class TimelineView(QWidget):
         self.chapters_graph.open_requested.connect(self.open_requested)
         self.chapters_graph.chapter_activated.connect(self.chapter_activated)
 
+    def set_read_only(self, read_only: bool) -> None:
+        """Variants can still be looked at and compared, but nothing changes."""
+        self.read_only = read_only
+        self.graph.set_read_only(read_only)
+        self.chapters_graph.read_only = read_only
+        self.form.set_read_only(read_only)
+        self.variant_combo.lineEdit().setReadOnly(read_only)
+        for widget in (self.duplicate_button, self.new_variant_button, self.add_box_button, self.unit_combo,
+                       self.calendar_box, self.date_edit):
+            widget.setEnabled(not read_only)
+        self.delete_variant_button.setEnabled(not read_only and len(self.story.timelines) > 1)
+
     # --- variants -------------------------------------------------------------------------
 
     @property
@@ -332,11 +351,11 @@ class TimelineView(QWidget):
                 self.compare_combo.addItem(item.name, item.id)
         self.variant_combo.setCurrentIndex(self.variant_combo.findData(timeline.id))
         self.compare_combo.setCurrentIndex(max(self.compare_combo.findData(compare_id), 0))
-        self.delete_variant_button.setEnabled(len(self.story.timelines) > 1)
+        self.delete_variant_button.setEnabled(len(self.story.timelines) > 1 and not self.read_only)
         self.unit_combo.setCurrentIndex(max(self.unit_combo.findData(timeline.unit), 0))
         date = start_date(timeline)
         self.calendar_box.setChecked(date is not None)
-        self.date_edit.setEnabled(date is not None)
+        self.date_edit.setEnabled(date is not None and not self.read_only)
         if date is not None:
             self.date_edit.setDate(date)
         self._filling = False
@@ -359,6 +378,8 @@ class TimelineView(QWidget):
             self.select_variant(timeline)
 
     def _rename_variant(self) -> None:
+        if self.read_only:
+            return None
         if self._filling:
             return
         name = self.variant_combo.currentText().strip()
@@ -378,6 +399,8 @@ class TimelineView(QWidget):
         return f"{base} {number}"
 
     def duplicate_variant(self) -> Timeline:
+        if self.read_only:
+            return None
         copy = self.timeline.duplicate(self.unique_name(f"{self.timeline.name} copy"))
         self.story.timelines.append(copy)
         self.select_variant(copy)
@@ -385,6 +408,8 @@ class TimelineView(QWidget):
         return copy
 
     def new_variant(self) -> Timeline:
+        if self.read_only:
+            return None
         current = self.timeline
         timeline = Timeline(name=self.unique_name("Variant"), unit=current.unit, start_date=current.start_date)
         self.story.timelines.append(timeline)
@@ -393,6 +418,8 @@ class TimelineView(QWidget):
         return timeline
 
     def delete_variant(self) -> None:
+        if self.read_only:
+            return None
         if len(self.story.timelines) < 2:
             return
         timeline = self.timeline
@@ -410,6 +437,8 @@ class TimelineView(QWidget):
     # --- time axis -------------------------------------------------------------------------
 
     def _unit_chosen(self, index: int) -> None:
+        if self.read_only:
+            return None
         unit = self.unit_combo.itemData(index)
         if unit == self.timeline.unit:
             return
@@ -418,6 +447,8 @@ class TimelineView(QWidget):
         self.changed.emit()
 
     def _calendar_changed(self) -> None:
+        if self.read_only:
+            return None
         if self._filling:
             return
         self.date_edit.setEnabled(self.calendar_box.isChecked())

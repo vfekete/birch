@@ -167,7 +167,8 @@ class TimelineNodeItem(QGraphicsObject):
         return super().itemChange(change, value)
 
     def mousePressEvent(self, event: QGraphicsSceneMouseEvent) -> None:
-        if event.button() == Qt.MouseButton.LeftButton and event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+        if (event.button() == Qt.MouseButton.LeftButton and event.modifiers() & Qt.KeyboardModifier.ShiftModifier
+                and not self.graph.read_only):
             self._connecting = True
             self.graph.start_connecting(self, event.scenePos())
             event.accept()
@@ -329,6 +330,7 @@ class TimelineGraph(QGraphicsView):
         self.story = Story()
         self.timeline = Timeline()
         self.compare: Timeline | None = None
+        self.read_only = False
         self.pixels_per_unit = DEFAULT_PIXELS_PER_UNIT
         self.items: dict[str, TimelineNodeItem] = {}
         self.edge_items: list[TimelineEdgeItem] = []
@@ -405,6 +407,7 @@ class TimelineGraph(QGraphicsView):
                 self.scene().addItem(GhostItem(self, node, matched))
         for node in self.timeline.nodes:
             item = TimelineNodeItem(self, node)
+            item.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsMovable, not self.read_only)
             self.scene().addItem(item)
             self.items[node.id] = item
         for edge in self.timeline.edges:
@@ -480,6 +483,8 @@ class TimelineGraph(QGraphicsView):
     # --- adding and moving ------------------------------------------------------------
 
     def add_node(self, start: float, lane: int, title: str = "") -> TimelineNode:
+        if self.read_only:
+            return None
         node = TimelineNode(title=title, start=start, end=start + 1, lane=lane)
         node.lane = free_lane(self.timeline, node, lane)
         self.timeline.nodes.append(node)
@@ -497,7 +502,7 @@ class TimelineGraph(QGraphicsView):
         if lane is not None:
             self.edit_lane_name(lane)
             return
-        if self.itemAt(event.position().toPoint()) is None:
+        if self.itemAt(event.position().toPoint()) is None and not self.read_only:
             point = self.mapToScene(event.position().toPoint())
             node = self.add_node(math.floor(self.time_at(point.x())), self.lane_at(point.y()))
             self.edit_requested.emit(node)
@@ -526,6 +531,8 @@ class TimelineGraph(QGraphicsView):
 
     def set_span(self, node: TimelineNode, start: float, end: float) -> None:
         """Changes a box's time; it moves to a free lane if it would cover another box."""
+        if self.read_only:
+            return None
         node.start, node.end = start, max(end, start + 0.01)
         lane = free_lane(self.timeline, node, node.lane)
         if lane != node.lane:
@@ -535,6 +542,8 @@ class TimelineGraph(QGraphicsView):
         self.changed.emit()
 
     def delete_node(self, node: TimelineNode) -> None:
+        if self.read_only:
+            return None
         self.timeline.remove_node(node.id)
         self.rebuild()
         self.changed.emit()
@@ -543,6 +552,8 @@ class TimelineGraph(QGraphicsView):
 
     def edit_lane_name(self, lane: int) -> QLineEdit:
         """Types a lane's name in place; Enter or leaving keeps it, Escape doesn't."""
+        if self.read_only:
+            return None
         self.finish_lane_edit(keep=True)
         top = self.mapFromScene(QPointF(0, lane * LANE_HEIGHT)).y()
         height = max(int(LANE_HEIGHT * self.transform().m22()), 24)
@@ -571,11 +582,15 @@ class TimelineGraph(QGraphicsView):
             self.changed.emit()
 
     def insert_lane(self, lane: int) -> None:
+        if self.read_only:
+            return None
         self.timeline.insert_lane(lane)
         self.rebuild()
         self.changed.emit()
 
     def remove_lane(self, lane: int) -> None:
+        if self.read_only:
+            return None
         self.timeline.remove_lane(lane)
         self.rebuild()
         self.changed.emit()
@@ -590,6 +605,8 @@ class TimelineGraph(QGraphicsView):
         remove.setEnabled(not any(node.lane == lane for node in self.timeline.nodes))
         remove.setToolTip("Only an empty lane can be removed")
         remove.triggered.connect(lambda: self.remove_lane(lane))
+        for action in (rename, insert, remove):
+            action.setEnabled(action.isEnabled() and not self.read_only)
         return menu
 
     def contextMenuEvent(self, event) -> None:
@@ -639,6 +656,8 @@ class TimelineGraph(QGraphicsView):
         return self.connect_nodes(source.node, target.node)
 
     def connect_nodes(self, source: TimelineNode, target: TimelineNode) -> TimelineEdge:
+        if self.read_only:
+            return None
         existing = next((edge for edge in self.timeline.edges
                          if (edge.from_id, edge.to_id) == (source.id, target.id)), None)
         if existing is not None:
@@ -652,6 +671,8 @@ class TimelineGraph(QGraphicsView):
         return edge
 
     def rename_edge(self, edge: TimelineEdge, label: str) -> None:
+        if self.read_only:
+            return None
         if label != edge.label:
             edge.label = label
             self.changed.emit()
@@ -660,6 +681,8 @@ class TimelineGraph(QGraphicsView):
                 edge_item.place_label()
 
     def delete_edge(self, edge: TimelineEdge) -> None:
+        if self.read_only:
+            return None
         self.timeline.edges = [item for item in self.timeline.edges if item is not edge]
         self.rebuild()
         self.changed.emit()
@@ -683,6 +706,8 @@ class TimelineGraph(QGraphicsView):
         menu.addSeparator()
         delete = menu.addAction("Delete box")
         delete.triggered.connect(lambda: self.delete_node(node))
+        for action in (leads_to.menuAction(), delete):
+            action.setEnabled(action.isEnabled() and not self.read_only)
         return menu
 
     def edge_menu(self, edge_item: TimelineEdgeItem) -> QMenu:
@@ -691,6 +716,8 @@ class TimelineGraph(QGraphicsView):
         rename.triggered.connect(edge_item.label.start_editing)
         delete = menu.addAction("Delete arrow")
         delete.triggered.connect(lambda: self.delete_edge(edge_item.edge))
+        for action in (rename, delete):
+            action.setEnabled(not self.read_only)
         return menu
 
     # --- zoom and axis ---------------------------------------------------------------------
@@ -761,6 +788,10 @@ class TimelineGraph(QGraphicsView):
             width = metrics.horizontalAdvance(label)
             painter.drawText(QRectF(x - width / 2 - 2, band.top() + 8, width + 4, metrics.height()),
                              Qt.AlignmentFlag.AlignCenter, label)
+
+    def set_read_only(self, read_only: bool) -> None:
+        self.read_only = read_only
+        self.rebuild()
 
     def tick_step(self) -> int:
         """Ticks far enough apart for their labels (calendar dates are wider than “Day 3”)."""

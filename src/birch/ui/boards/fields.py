@@ -79,7 +79,7 @@ class PictureField(QWidget):
         draw_picture(painter, QRect(0, 0, PICTURE_SIDE, PICTURE_SIDE), self.card_for(self.entity))
         painter.end()
         self.label.setPixmap(canvas)
-        self.remove_button.setEnabled(bool(self.entity.picture))
+        self.remove_button.setEnabled(bool(self.entity.picture) and self.choose_button.isEnabled())
 
     def ask_picture_path(self) -> str:
         path, _filter = QFileDialog.getOpenFileName(self, "Choose a picture", "", image_file_filter())

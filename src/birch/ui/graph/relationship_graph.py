@@ -102,7 +102,8 @@ class CharacterNode(QGraphicsObject):
         return super().itemChange(change, value)
 
     def mousePressEvent(self, event: QGraphicsSceneMouseEvent) -> None:
-        if event.button() == Qt.MouseButton.LeftButton and event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+        if (event.button() == Qt.MouseButton.LeftButton and event.modifiers() & Qt.KeyboardModifier.ShiftModifier
+                and not self.graph.read_only):
             self._connecting = True
             self.graph.start_connecting(self, event.scenePos())
             event.accept()
@@ -249,6 +250,7 @@ class RelationshipGraph(QGraphicsView):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.story = Story()
+        self.read_only = False
         self.pixmaps = PixmapCache()
         self.card_for = lambda character: Card(title=character.name, color_seed=character.id)
         self.nodes: dict[str, CharacterNode] = {}
@@ -290,6 +292,7 @@ class RelationshipGraph(QGraphicsView):
         self._place_new_characters()
         for character in self.story.characters:
             node = CharacterNode(self, character, self.card_for(character))
+            node.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsMovable, not self.read_only)
             x, y = self.positions[character.id]
             node.setPos(x, y)
             node.setSelected(character.id in selected)
@@ -337,6 +340,8 @@ class RelationshipGraph(QGraphicsView):
             positions[character.id] = [left + index * (NODE_WIDTH + 30), bottom]
 
     def arrange_in_circle(self) -> None:
+        if self.read_only:
+            return None
         for character, point in zip(self.story.characters, circle_positions(len(self.story.characters))):
             self.positions[character.id] = [point.x(), point.y()]
         self.rebuild()
@@ -432,6 +437,8 @@ class RelationshipGraph(QGraphicsView):
 
     def connect_characters(self, from_id: str, to_id: str) -> Relationship:
         """Adds a relationship and lets the user type its kind on the graph."""
+        if self.read_only:
+            return None
         relationship = Relationship(from_id=from_id, to_id=to_id)
         self.story.relationships.append(relationship)
         self.rebuild()
@@ -445,6 +452,8 @@ class RelationshipGraph(QGraphicsView):
     # --- editing relationships ----------------------------------------------
 
     def rename_relationship(self, relationship: Relationship, kind: str) -> None:
+        if self.read_only:
+            return None
         if kind != relationship.kind:
             relationship.kind = kind
             edge = self.edge_for(relationship)
@@ -455,14 +464,20 @@ class RelationshipGraph(QGraphicsView):
             self.changed.emit()
 
     def set_mutual(self, relationship: Relationship, mutual: bool) -> None:
+        if self.read_only:
+            return None
         relationship.mutual = mutual
         self._relationships_edited()
 
     def reverse(self, relationship: Relationship) -> None:
+        if self.read_only:
+            return None
         relationship.from_id, relationship.to_id = relationship.to_id, relationship.from_id
         self._relationships_edited()
 
     def delete_relationship(self, relationship: Relationship) -> None:
+        if self.read_only:
+            return None
         self.story.relationships = [item for item in self.story.relationships if item is not relationship]
         self._relationships_edited()
 
@@ -488,6 +503,9 @@ class RelationshipGraph(QGraphicsView):
         menu.addSeparator()
         delete = menu.addAction("Delete relationship")
         delete.triggered.connect(lambda: self.delete_relationship(relationship))
+        if self.read_only:
+            for action in menu.actions():
+                action.setEnabled(False)
         return menu
 
     def show_edge_menu(self, edge: RelationshipEdge, screen_position) -> None:
@@ -501,7 +519,7 @@ class RelationshipGraph(QGraphicsView):
         open_card.triggered.connect(lambda: self.character_activated.emit(node.character.id))
         connect = menu.addMenu("Connect to")
         others = [item for item in self.story.characters if item.id != node.character.id]
-        connect.setEnabled(bool(others))
+        connect.setEnabled(bool(others) and not self.read_only)
         for other in sorted(others, key=lambda item: item.name.casefold()):
             action = QAction(other.name or "Unnamed", connect)
             action.triggered.connect(lambda _checked=False, target=other.id:
@@ -513,6 +531,10 @@ class RelationshipGraph(QGraphicsView):
         self.node_menu(node).exec(screen_position)
 
     # --- view -----------------------------------------------------------------
+
+    def set_read_only(self, read_only: bool) -> None:
+        self.read_only = read_only
+        self.rebuild()
 
     def wheelEvent(self, event: QWheelEvent) -> None:
         steps = event.angleDelta().y() / 120

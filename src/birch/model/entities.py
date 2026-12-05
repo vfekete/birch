@@ -55,6 +55,25 @@ class Inspiration:
 
 
 @dataclass
+class Note:
+    """A note on a passage of the manuscript, from start to end (character positions)."""
+
+    title: str = ""
+    text: str = ""
+    start: int = 0
+    end: int = 0
+    character_ids: list[str] = field(default_factory=list)
+    place_ids: list[str] = field(default_factory=list)
+    event_ids: list[str] = field(default_factory=list)
+    inspiration_ids: list[str] = field(default_factory=list)
+    check: bool = False  # the Story check looks at it (e.g. “these two should know each other by now”)
+    id: str = field(default_factory=new_id)
+
+    def links(self) -> list[str]:
+        return [*self.character_ids, *self.place_ids, *self.event_ids, *self.inspiration_ids]
+
+
+@dataclass
 class Relationship:
     """Typed link between two characters; mutual means it reads the same both ways."""
 

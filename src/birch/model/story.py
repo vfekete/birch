@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from birch.model.entities import Character, Event, Inspiration, Place, Relationship
+from birch.model.entities import Character, Event, Inspiration, Note, Place, Relationship
 from birch.model.serialization import from_dict, to_dict
 from birch.model.timeline import Timeline
 
@@ -14,6 +14,7 @@ ENTITY_TYPES = {
     "events": Event,
     "inspirations": Inspiration,
     "relationships": Relationship,
+    "notes": Note,
 }
 
 
@@ -26,6 +27,7 @@ class Story:
     events: list[Event] = field(default_factory=list)
     inspirations: list[Inspiration] = field(default_factory=list)
     relationships: list[Relationship] = field(default_factory=list)
+    notes: list[Note] = field(default_factory=list)
     timelines: list[Timeline] = field(default_factory=lambda: [Timeline()])
     document_settings: dict = field(default_factory=dict)
     pictures: dict[str, bytes] = field(default_factory=dict)  # file name -> image bytes
@@ -93,10 +95,16 @@ class Story:
         self.inspirations = [item for item in self.inspirations if item.id != inspiration_id]
         self._forget(removed)
 
+    def note(self, note_id: str | None) -> Note | None:
+        return next((item for item in self.notes if item.id == note_id), None)
+
     def _forget(self, removed) -> None:
-        """Drops what pointed at a removed entity: its picture and promotion marks."""
+        """Drops what pointed at a removed entity: its picture, promotion marks and note links."""
         if removed is None:
             return
+        for note in self.notes:
+            for key in ("character_ids", "place_ids", "event_ids", "inspiration_ids"):
+                setattr(note, key, [item for item in getattr(note, key) if item != removed.id])
         if getattr(removed, "picture", ""):
             self.pictures.pop(removed.picture, None)
         for inspiration in self.inspirations:

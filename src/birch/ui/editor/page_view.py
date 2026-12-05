@@ -30,6 +30,7 @@ from PySide6.QtWidgets import QAbstractScrollArea, QApplication, QWidget
 
 from birch.ui.editor.manuscript_editor import ManuscriptEditor, WheelNotches
 from birch.ui.editor.pages import PageGeometry, Paginator, desk_color, paint_delimiters, paint_page
+from birch.ui.editor.note_marks import is_dark_palette, paint_note_marks
 from birch.ui.editor.spelling import paint_misspellings
 
 CARET_WIDTH = 1.5
@@ -279,6 +280,7 @@ class PageView(QAbstractScrollArea):
             layout.draw(painter, context)
             paint_delimiters(painter, self.document, self.editor.delimiter_style, clip, text_color, font,
                              (start, end))
+            paint_note_marks(painter, self.document, clip, self.editor.note_marks, is_dark_palette(palette))
             paint_misspellings(painter, self.document, clip, self.editor.spelling, zoom)
             painter.restore()
         if self.hasFocus() and self._caret_on and not self.editor.textCursor().hasSelection():

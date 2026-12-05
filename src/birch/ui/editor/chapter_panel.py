@@ -48,6 +48,7 @@ class ChapterPanel(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.read_only = False
         self.list = ChapterList()
         self.list.itemClicked.connect(lambda item: self.chapter_activated.emit(self.list.row(item)))
         self.list.move_requested.connect(self.move_requested)
@@ -109,12 +110,20 @@ class ChapterPanel(QWidget):
         if self.selected() >= 0:
             signal.emit(self.selected())
 
+    def set_read_only(self, read_only: bool) -> None:
+        self.read_only = read_only
+        self.list.setDragDropMode(QAbstractItemView.DragDropMode.NoDragDrop if read_only
+                                  else QAbstractItemView.DragDropMode.InternalMove)
+        self._update_buttons()
+
     def _update_buttons(self, *_args) -> None:
         row, count = self.selected(), self.list.count()
-        self.up_button.setEnabled(row > 0)
-        self.down_button.setEnabled(0 <= row < count - 1)
-        self.duplicate_button.setEnabled(row >= 0)
-        self.delete_button.setEnabled(row >= 0)
+        editable = not self.read_only
+        self.up_button.setEnabled(editable and row > 0)
+        self.down_button.setEnabled(editable and 0 <= row < count - 1)
+        self.duplicate_button.setEnabled(editable and row >= 0)
+        self.delete_button.setEnabled(editable and row >= 0)
+        self.new_button.setEnabled(editable)
 
     def _show_menu(self, point: QPoint) -> None:
         item = self.list.itemAt(point)
@@ -123,12 +132,12 @@ class ChapterPanel(QWidget):
             self.list.setCurrentRow(row)
         menu = QMenu(self)
         entries = [
-            ("Cu&t chapter", self.cut_requested, row >= 0),
+            ("Cu&t chapter", self.cut_requested, row >= 0 and not self.read_only),
             ("&Copy chapter", self.copy_requested, row >= 0),
-            ("&Paste chapter after", self.paste_requested, True),
+            ("&Paste chapter after", self.paste_requested, not self.read_only),
             None,
-            ("D&uplicate chapter", self.duplicate_requested, row >= 0),
-            ("&Delete chapter", self.delete_requested, row >= 0),
+            ("D&uplicate chapter", self.duplicate_requested, row >= 0 and not self.read_only),
+            ("&Delete chapter", self.delete_requested, row >= 0 and not self.read_only),
         ]
         for entry in entries:
             if entry is None:

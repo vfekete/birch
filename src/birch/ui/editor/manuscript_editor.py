@@ -21,6 +21,7 @@ from PySide6.QtWidgets import QAbstractScrollArea, QTextEdit, QWidget
 from birch.ui.editor.chapters import CHAPTER_HEADING_LEVEL
 from birch.ui.editor.ornaments import DEFAULT_DELIMITER_STYLE, SCENE_BREAK_TEXT
 from birch.ui.editor.pages import paint_delimiters
+from birch.ui.editor.note_marks import is_dark_palette, paint_note_marks
 from birch.ui.editor.spelling import paint_misspellings
 
 ZOOM_MIN, ZOOM_MAX, ZOOM_STEP = 25, 300, 10
@@ -62,6 +63,7 @@ class ManuscriptEditor(QTextEdit):
         self.before_long_jump = None  # set by the Chapters view; returns True if it takes the key
         self.hold_key = None  # set by the Chapters view; returns True if it keeps the key for later
         self.spelling = None  # set by the Chapters view
+        self.note_marks = None  # set by the Chapters view
         self.context_menu_hook = None  # (document position, global position), set by the Chapters view
 
     # --- fonts, zoom and layout width ---------------------------------------
@@ -357,6 +359,7 @@ class ManuscriptEditor(QTextEdit):
         painter.translate(-offset_x, -offset_y)
         paint_delimiters(painter, self.document(), self.delimiter_style, visible,
                          self.palette().color(self.palette().ColorRole.Text), self.font())
+        paint_note_marks(painter, self.document(), visible, self.note_marks, is_dark_palette(self.palette()))
         paint_misspellings(painter, self.document(), visible, self.spelling)
         painter.end()
 

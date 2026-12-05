@@ -98,6 +98,10 @@ class MainWindow(QMainWindow):
         self._create_menus()
         self.section_list.setCurrentRow(0)
         self.statusBar().showMessage(f"{APP_NAME} {__version__}")
+        self.read_only_label = QLabel("<b>Read-only</b>")
+        self.read_only_label.setToolTip("File → Read-only to edit; Save As makes an editable copy")
+        self.read_only_label.hide()
+        self.statusBar().addPermanentWidget(self.read_only_label)
         self.spelling_label = QLabel()
         self.statusBar().addPermanentWidget(self.spelling_label)
         self.chapters_view.spelling.status_changed.connect(self.spelling_label.setText)
@@ -153,6 +157,7 @@ class MainWindow(QMainWindow):
             )
             self.chapters_view.message.connect(lambda text: self.statusBar().showMessage(text, 4000))
             self.chapters_view.open_requested.connect(self.open_entity)
+            self.chapters_view.notes_changed.connect(self._board_changed)
             return self.chapters_view
         board_types = {"characters": CharactersView, "places": PlacesBoard, "events": EventsBoard,
                        "inspirations": InspirationsBoard}
@@ -205,6 +210,9 @@ class MainWindow(QMainWindow):
         file_menu = self.menuBar().addMenu("&File")
         self.new_action = self._add_action(file_menu, "&New", QKeySequence.StandardKey.New, self.new_story)
         self.open_action = self._add_action(file_menu, "&Open…", QKeySequence.StandardKey.Open, self.open_story)
+        self.open_read_only_action = self._add_action(file_menu, "Open &read-only…", QKeySequence(),
+                                                      lambda: self.open_story(read_only=True))
+        self.open_read_only_action.setToolTip("Look at a story without any risk of changing it")
         self.recent_menu = file_menu.addMenu("Open &Recent")
         self.recent_menu.aboutToShow.connect(self._fill_recent_menu)
         file_menu.addSeparator()
@@ -212,6 +220,11 @@ class MainWindow(QMainWindow):
         self.save_as_action = self._add_action(
             file_menu, "Save &As…", QKeySequence.StandardKey.SaveAs, self.save_story_as
         )
+        self.read_only_action = QAction("Read-&only", self, checkable=True)
+        self.read_only_action.setToolTip("Nothing can be changed and the file is never written; "
+                                         "Save As makes an editable copy")
+        self.read_only_action.triggered.connect(self.set_read_only)
+        file_menu.addAction(self.read_only_action)
         file_menu.addSeparator()
         self.export_menu = file_menu.addMenu("&Export")
         self.export_actions: dict[str, QAction] = {}
@@ -232,7 +245,7 @@ class MainWindow(QMainWindow):
             self.chapter_actions.addAction(action)
         edit_menu = self.menuBar().addMenu("&Edit")
         for key in ("undo", "redo", None, "cut", "copy", "paste", "duplicate", "delete", "select_all",
-                    None, "find", "replace", None, "translate"):
+                    None, "find", "replace", None, "add_note", "translate"):
             edit_menu.addSeparator() if key is None else edit_menu.addAction(actions[key])
         self.chapters_view.translate_requested.connect(self.translate_selection)
         format_menu = self.menuBar().addMenu("F&ormat")
@@ -321,6 +334,7 @@ class MainWindow(QMainWindow):
             on_finished=self._story_loaded, on_cancelled=self._story_load_cancelled)
 
     def _story_loaded(self) -> None:
+        self.chapters_view.notes_panel.set_story(self.document.story)  # positions need the loaded text
         code = self.document.story.document_settings.get(SPELLING_SETTING, self.settings.spelling_language)
         self.chapters_view.spelling.set_language(code if isinstance(code, str) else "")
         self.manuscript_editor.document().setModified(False)
@@ -345,13 +359,37 @@ class MainWindow(QMainWindow):
     def _store_views_into_story(self) -> None:
         story = self.document.story
         story.manuscript_html = self.manuscript_editor.toHtml()
+        self.chapters_view.note_marks.store_into(story.notes)
         story.document_settings[CURSOR_SETTING] = self.manuscript_editor.textCursor().position()
         story.document_settings[ZOOM_SETTING] = self.manuscript_editor.zoom_percent
         story.document_settings[SPELLING_SETTING] = self.chapters_view.spelling.code
 
     def _update_title(self) -> None:
-        self.setWindowTitle(f"{self.document.display_name}[*]")
+        read_only = self.document.read_only
+        self.setWindowTitle(f"{self.document.display_name}{' [read-only]' if read_only else ''}[*]")
         self.setWindowModified(self.document.modified)
+        self._apply_read_only()
+
+    def set_read_only(self, read_only: bool) -> None:
+        """File → Read-only. Switching it on with unsaved changes asks about them first."""
+        if read_only and not self.maybe_save():
+            self.read_only_action.setChecked(False)
+            return
+        self.document.read_only = read_only
+        self._update_title()
+        self.statusBar().showMessage("Read-only: nothing can be changed" if read_only
+                                     else "You can edit the story again", 4000)
+
+    def _apply_read_only(self) -> None:
+        read_only = self.document.read_only
+        self.read_only_action.setChecked(read_only)
+        self.save_action.setEnabled(not read_only)
+        self.read_only_label.setVisible(read_only)
+        self.chapters_view.set_read_only(read_only)
+        self.characters_view.set_read_only(read_only)
+        for key in ("places", "events", "inspirations"):
+            self.boards[key].set_read_only(read_only)
+        self.timeline_view.set_read_only(read_only)
 
     def maybe_save(self) -> bool:
         """Asks about unsaved changes. False means the user cancelled."""
@@ -374,28 +412,29 @@ class MainWindow(QMainWindow):
             self.document.new()
             self.statusBar().showMessage("New story", 3000)
 
-    def open_story(self) -> None:
+    def open_story(self, read_only: bool = False) -> None:
         if not self.maybe_save():
             return
         path = self.ask_open_path()
         if path:
-            self.open_path(path)
+            self.open_path(path, read_only=read_only)
 
-    def open_path(self, path: str) -> bool:
+    def open_path(self, path: str, read_only: bool = False) -> bool:
         """Opens without asking about unsaved changes; the caller does that."""
         try:
-            self.document.open(path)
+            self.document.open(path, read_only=read_only)
         except BirchFileError as error:
             QMessageBox.critical(self, "Cannot open story", str(error))
             if not Path(path).exists():
                 self.settings.remove_recent_file(str(Path(path).resolve()))
             return False
         self._remember_path()
-        self.statusBar().showMessage(f"Opened {self.document.display_name}", 3000)
+        self.statusBar().showMessage(f"Opened {self.document.display_name}"
+                                     f"{' read-only' if read_only else ''}", 3000)
         return True
 
     def save_story(self) -> bool:
-        if self.document.path is None:
+        if self.document.path is None or self.document.read_only:
             return self.save_story_as()
         return self._save_to(None)
 
@@ -414,6 +453,8 @@ class MainWindow(QMainWindow):
         return True
 
     def autosave(self) -> None:
+        if self.document.read_only:
+            return
         if not (self.settings.autosave_enabled and self.document.modified and self.document.path):
             return
         try:
@@ -563,7 +604,8 @@ class MainWindow(QMainWindow):
                               self.settings.translate_api_key)
 
         name = "MyMemory" if service == MYMEMORY else "your LibreTranslate server"
-        self.translation_popup = TranslationPopup(text, cursor, source, target, make_translator, name, self)
+        self.translation_popup = TranslationPopup(text, cursor, source, target, make_translator, name, self,
+                                                  read_only=self.document.read_only)
         self.translation_popup.show()
 
     def confirm_translation(self, service: str, characters: int) -> bool:

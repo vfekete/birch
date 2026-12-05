@@ -71,6 +71,7 @@ class StoryCheckPanel(QWidget):
         self.story = Story()
         self.analysis = Analysis()
         self.chapter = -1
+        self.note_places: Callable[[], dict[str, tuple[int, int]]] = lambda: {}
         self._task: Task | None = None
         self._outdated = True
         self._refresh_timer = QTimer(self)
@@ -144,7 +145,7 @@ class StoryCheckPanel(QWidget):
         warnings_layout.addWidget(self.warnings_list)
 
         self.tabs = QTabWidget()
-        self.tabs.addTab(chapter_page, "This chapter")
+        self.tabs.addTab(chapter_page, "Chapter")
         self.tabs.addTab(knows_page, "Knows")
         self.tabs.addTab(meetings_page, "Meetings")
         self.tabs.addTab(warnings_page, "Warnings")
@@ -195,7 +196,8 @@ class StoryCheckPanel(QWidget):
         timeline = self.timeline
         steps = consistency.analyse(self.story, timeline, self.chapter_titles(),
                                     manuscript_paragraphs(self.document),
-                                    time_label=lambda time: time_label(timeline, time))
+                                    time_label=lambda time: time_label(timeline, time),
+                                    note_places=self.note_places())
         self.status_label.setText("Checking…")
         self._task = Task(steps, self)
         self._task.finished.connect(self._checked)

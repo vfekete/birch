@@ -27,8 +27,10 @@ PREVIEW_CHARACTERS = 400
 
 class TranslationPopup(QDialog):
     def __init__(self, text: str, selection: QTextCursor, source: str, target: str,
-                 make_translator: TranslatorFactory, service_name: str, parent: QWidget | None = None) -> None:
+                 make_translator: TranslatorFactory, service_name: str, parent: QWidget | None = None,
+                 read_only: bool = False) -> None:
         super().__init__(parent)
+        self.read_only = read_only  # the story is open read-only: no Replace selection
         self.setWindowTitle("Translation")
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.text = text
@@ -107,7 +109,8 @@ class TranslationPopup(QDialog):
 
     def _set_ready(self, ready: bool) -> None:
         self.copy_button.setEnabled(ready)
-        self.replace_button.setEnabled(ready and not self.selection.isNull() and self.selection.hasSelection())
+        self.replace_button.setEnabled(ready and not self.read_only and not self.selection.isNull()
+                                       and self.selection.hasSelection())
 
     def replace_selection(self) -> None:
         if self.selection.hasSelection():

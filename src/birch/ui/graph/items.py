@@ -74,6 +74,8 @@ class EdgeLabel(QGraphicsTextItem):
         super().paint(painter, option, widget)
 
     def start_editing(self) -> None:
+        if getattr(self.edge.graph, "read_only", False):
+            return
         self._before_editing = self.edge.label_text()
         self.setPlainText(self._before_editing)
         self.setVisible(True)

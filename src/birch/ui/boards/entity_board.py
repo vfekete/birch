@@ -196,6 +196,7 @@ class EntityBoard(QWidget):
         self.noun = noun
         self.plural = plural
         self.story = Story()
+        self.read_only = False
         self.form = form
         form.edited.connect(self._entity_edited)
         form.place_added.connect(lambda _place: self.changed.emit())
@@ -282,6 +283,12 @@ class EntityBoard(QWidget):
 
     # --- board ------------------------------------------------------------
 
+    def set_read_only(self, read_only: bool) -> None:
+        self.read_only = read_only
+        self.new_button.setEnabled(not read_only)
+        self.delete_button.setEnabled(not read_only and self.current_entity is not None)
+        self.form.set_read_only(read_only)
+
     def refresh(self) -> None:
         """Shows edits made elsewhere, e.g. a place added from a character's birthplace."""
         self.refresh_cards()
@@ -341,6 +348,8 @@ class EntityBoard(QWidget):
             self.card_list.scrollToItem(item)
 
     def add_entity(self) -> None:
+        if self.read_only:
+            return
         entity = self.new_entity()
         self.filter_edit.clear()
         self.refresh_cards(select_id=entity.id)
@@ -351,6 +360,8 @@ class EntityBoard(QWidget):
         self.form.focus_first()
 
     def delete_current(self) -> None:
+        if self.read_only:
+            return
         entity = self.current_entity
         if entity is None or not self.confirm_delete(entity):
             return
@@ -398,6 +409,6 @@ class EntityBoard(QWidget):
 
     def _current_item_changed(self, item: QListWidgetItem | None, _previous=None) -> None:
         entity = self.entity(item.data(ID_ROLE)) if item is not None else None
-        self.delete_button.setEnabled(entity is not None)
+        self.delete_button.setEnabled(entity is not None and not self.read_only)
         self.show_in_form(entity)
         self.current_changed.emit(entity)

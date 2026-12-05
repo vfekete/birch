@@ -204,6 +204,9 @@ class CharacterForm(EntityForm):
     def fill_extra(self, character: Character | None) -> None:
         self.refresh_relationships()
 
+    def extra_read_only(self, read_only: bool) -> None:
+        self.refresh_relationships()
+
     def value_changed(self, attribute: str) -> None:
         if attribute == "name":
             for row in self.relationship_rows:
@@ -229,7 +232,9 @@ class CharacterForm(EntityForm):
             row.remove_requested.connect(self.remove_relationship)
             self.relationships_layout.addWidget(row)
             self.relationship_rows.append(row)
-        self.add_relationship_button.setEnabled(bool(others))
+        self.add_relationship_button.setEnabled(bool(others) and not self.read_only)
+        for row in self.relationship_rows:
+            row.setEnabled(not self.read_only)
         if not others:
             self.no_relationships_label.setText("Add another character to relate them.")
         else:

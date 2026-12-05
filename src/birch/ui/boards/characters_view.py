@@ -62,7 +62,7 @@ class CharactersView(QWidget):
         self.graph.card_for = self.board.card
         self._graph_outdated = False
 
-        arrange_button = QPushButton("Arrange in a circle")
+        self.arrange_button = arrange_button = QPushButton("Arrange in a circle")
         arrange_button.clicked.connect(self.graph.arrange_in_circle)
         fit_button = QPushButton("Fit to window")
         fit_button.clicked.connect(self.graph.fit)
@@ -100,6 +100,11 @@ class CharactersView(QWidget):
         self.board.set_story(story)
         self.graph.set_story(story)
         self._graph_outdated = False
+
+    def set_read_only(self, read_only: bool) -> None:
+        self.board.set_read_only(read_only)
+        self.graph.set_read_only(read_only)
+        self.arrange_button.setEnabled(not read_only)
 
     def refresh(self) -> None:
         self.board.refresh()

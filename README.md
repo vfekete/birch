@@ -16,11 +16,13 @@ characters, places, events, inspirations and timelines, all in one file.
 - **Timeline**: boxes placed in time on named lanes, “leads to” arrows,
   several variants to compare, and a chapters graph showing which chapter
   tells which event.
+- **Notes** on passages of the text (Ctrl+Alt+M), linked to the boards.
 - **Story check** (Ctrl+Shift+K): who is mentioned where, who met whom
   when, who knows what, and warnings. Rule-based, nothing leaves the
   computer (only Translate sends the text you select, after asking).
 
 Help → Keyboard shortcuts (F1) lists every shortcut and mouse gesture.
+File → Open read-only… opens a story without any risk of changing it.
 
 To look around with a real book: `./run.sh tests/mock-data/dracula.birch`
 (see [tests/mock-data/README.md](tests/mock-data/README.md)).

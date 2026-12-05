@@ -2,6 +2,30 @@
 
 Follows [semantic versioning](https://semver.org).
 
+## 1.1.0 — Notes on passages, read-only
+- Notes on the manuscript: select some text, then Edit → Add note
+  (Ctrl+Alt+M) or right-click → Add note. The passage gets a highlighter
+  background (stronger for the note you're looking at).
+  - A Notes tab beside Chapters lists every note in text order with its
+    chapter and words; the note has a title, your text, links to
+    characters, places, events and inspirations, Go to passage and Delete.
+  - Putting the cursor in a noted passage shows its note; right-click it →
+    Open note.
+  - Notes stay on their words while you write before or inside them. They
+    are saved with the story (not inside the manuscript text, so exports
+    don't change).
+  - “Check in the Story check”: a ticked note with two or more characters
+    warns when they haven't met by that chapter's story time (“Anna and Ben
+    should know each other by now…”); a ticked note without characters is
+    listed as a reminder until you untick it.
+- Read-only: File → Open read-only…, or tick File → Read-only for the open
+  story. Nothing can be changed (text, chapters, formatting, notes, boards,
+  graphs, timeline), Save and autosave are off and the file is never
+  written; “Read-only” shows in the title and the status bar. Save As
+  makes an editable copy. Everything can still be read, searched, copied,
+  exported and checked.
+- The Story check's first tab is now called “Chapter”.
+
 ## 1.0.0 — Polish
 - Help → Keyboard shortcuts (F1): every shortcut from the menus and every
   mouse gesture (graphs, timeline, boards), with a filter. A test makes

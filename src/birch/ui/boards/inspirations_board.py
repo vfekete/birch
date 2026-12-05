@@ -84,6 +84,10 @@ class InspirationForm(EntityForm):
         self.promoted_label.setText(links_html(f"Became the {kind}", [(promoted.id, name)]))
         self.promoted_label.show()
 
+    def extra_read_only(self, read_only: bool) -> None:
+        for button in self.promote_buttons.values():
+            button.setEnabled(not read_only)
+
     def open_link(self) -> None:
         url = link_url(self.link_edit.text())
         if not url.isEmpty():

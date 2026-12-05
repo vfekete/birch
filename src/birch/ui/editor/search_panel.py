@@ -90,6 +90,7 @@ class SearchPanel(QWidget):
         self.find_edit = QLineEdit()
         self.find_edit.setPlaceholderText("Find")
         self.find_edit.setClearButtonEnabled(True)
+        self.read_only = False
         self.replace_edit = QLineEdit()
         self.replace_edit.setPlaceholderText("Replace with")
         self.case_checkbox = QCheckBox("Match case")
@@ -170,9 +171,16 @@ class SearchPanel(QWidget):
         more = "+" if count >= MAX_RESULTS else ""
         self.summary.setText(f"{count}{more} found" if self.find_edit.text() else "")
         self.current_index = min(self.current_index, count - 1)
-        has_hits = count > 0
+        has_hits = count > 0 and not self.read_only
         self.replace_button.setEnabled(has_hits)
         self.replace_all_button.setEnabled(has_hits)
+
+    def set_read_only(self, read_only: bool) -> None:
+        self.read_only = read_only
+        self.replace_edit.setEnabled(not read_only)
+        if read_only:
+            self.replace_button.setEnabled(False)
+            self.replace_all_button.setEnabled(False)
 
     def _activate(self, item: QListWidgetItem) -> None:
         self.activate(self.results.row(item))

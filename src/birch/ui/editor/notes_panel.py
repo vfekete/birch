@@ -1,0 +1,267 @@
+"""Notes tab beside the chapter list: notes on passages of the manuscript, with links to the boards."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QFont
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QPlainTextEdit,
+    QPushButton,
+    QSplitter,
+    QVBoxLayout,
+    QWidget,
+)
+
+from birch.model.entities import Note
+from birch.model.story import Story
+from birch.ui.editor.note_marks import NoteMarks
+
+ID_ROLE = Qt.ItemDataRole.UserRole
+LINK_KINDS = (("Characters", "characters", "character_ids", "name"), ("Places", "places", "place_ids", "name"),
+              ("Events", "events", "event_ids", "title"), ("Inspirations", "inspirations", "inspiration_ids", "title"))
+EXCERPT_LENGTH = 60
+
+
+class LinkChecklist(QListWidget):
+    """The story's characters, places, events and inspirations under headings, with tick boxes."""
+
+    changed = Signal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._filling = False
+        self.setToolTip("Tick what this note is about")
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.itemChanged.connect(lambda _item: None if self._filling else self.changed.emit())
+
+    def show_note(self, story: Story, note: Note) -> None:
+        self._filling = True
+        self.clear()
+        for heading, list_name, attribute, title_field in LINK_KINDS:
+            entities = getattr(story, list_name)
+            if not entities:
+                continue
+            header = QListWidgetItem(heading)
+            font = QFont(header.font())
+            font.setBold(True)
+            header.setFont(font)
+            header.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.addItem(header)
+            ticked = getattr(note, attribute)
+            for entity in sorted(entities, key=lambda item: getattr(item, title_field).casefold()):
+                item = QListWidgetItem(getattr(entity, title_field).strip() or "Unnamed")
+                item.setData(ID_ROLE, (attribute, entity.id))
+                item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable)
+                item.setCheckState(Qt.CheckState.Checked if entity.id in ticked else Qt.CheckState.Unchecked)
+                self.addItem(item)
+        if not self.count():
+            empty = QListWidgetItem("Nothing on the boards yet.")
+            empty.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.addItem(empty)
+        self._filling = False
+
+    def store_into(self, note: Note) -> None:
+        values: dict[str, list[str]] = {attribute: [] for _heading, _list, attribute, _field in LINK_KINDS}
+        for row in range(self.count()):
+            data = self.item(row).data(ID_ROLE)
+            if data and self.item(row).checkState() == Qt.CheckState.Checked:
+                values[data[0]].append(data[1])
+        for attribute, ids in values.items():
+            setattr(note, attribute, ids)
+
+    def set_ticked(self, entity_id: str, ticked: bool) -> None:
+        for row in range(self.count()):
+            data = self.item(row).data(ID_ROLE)
+            if data and data[1] == entity_id:
+                self.item(row).setCheckState(Qt.CheckState.Checked if ticked else Qt.CheckState.Unchecked)
+
+
+class NotesPanel(QWidget):
+    changed = Signal()  # a note was added, edited or deleted
+    jump_requested = Signal(int, int)  # select this passage in the manuscript
+
+    def __init__(self, marks: NoteMarks, chapter_title_at: Callable[[int], str],
+                 passage_text: Callable[[int, int], str], parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.marks = marks
+        self.chapter_title_at = chapter_title_at
+        self.passage_text = passage_text
+        self.story = Story()
+        self.note: Note | None = None
+        self.read_only = False
+        self._filling = False
+
+        self.list = QListWidget()
+        self.list.setWordWrap(True)
+        self.list.setAlternatingRowColors(True)
+        self.list.currentItemChanged.connect(self._current_changed)
+        self.list.itemActivated.connect(lambda _item: self.go_to_passage())
+        self.empty_label = QLabel("No notes yet. Select some text and choose Add note (Ctrl+Alt+M), "
+                                  "or right-click it.")
+        self.empty_label.setWordWrap(True)
+        self.empty_label.setEnabled(False)
+
+        self.title_edit = QLineEdit()
+        self.title_edit.setPlaceholderText("Title, e.g. Anna and Ben should know each other")
+        self.title_edit.textEdited.connect(self._edited)
+        self.passage_label = QLabel()
+        self.passage_label.setWordWrap(True)
+        self.passage_label.setEnabled(False)
+        self.text_edit = QPlainTextEdit()
+        self.text_edit.setPlaceholderText("What you don't know yet, what this should lead to…")
+        self.text_edit.textChanged.connect(self._edited)
+        self.links = LinkChecklist()
+        self.links.changed.connect(self._edited)
+        self.check_box = QCheckBox("Check in the Story check")
+        self.check_box.setToolTip("The Story check then looks at this note: linked characters should know each "
+                                  "other by this point of the story; otherwise it reminds you of the note.")
+        self.check_box.toggled.connect(self._edited)
+        self.go_button = QPushButton("Go to passage")
+        self.go_button.clicked.connect(self.go_to_passage)
+        self.delete_button = QPushButton("Delete note")
+        self.delete_button.setToolTip("Deletes the note; the text stays as it is")
+        self.delete_button.clicked.connect(self.delete_current)
+        buttons = QHBoxLayout()
+        buttons.addWidget(self.go_button)
+        buttons.addStretch()
+        buttons.addWidget(self.delete_button)
+
+        self.form = QWidget()
+        form_layout = QVBoxLayout(self.form)
+        form_layout.setContentsMargins(0, 0, 0, 0)
+        form_layout.addWidget(self.title_edit)
+        form_layout.addWidget(self.passage_label)
+        form_layout.addWidget(self.text_edit, 2)
+        form_layout.addWidget(QLabel("About"))
+        form_layout.addWidget(self.links, 2)
+        form_layout.addWidget(self.check_box)
+        form_layout.addLayout(buttons)
+
+        top = QWidget()
+        top_layout = QVBoxLayout(top)
+        top_layout.setContentsMargins(0, 0, 0, 0)
+        top_layout.addWidget(self.empty_label)
+        top_layout.addWidget(self.list, 1)
+        splitter = QSplitter(Qt.Orientation.Vertical)
+        splitter.addWidget(top)
+        splitter.addWidget(self.form)
+        splitter.setChildrenCollapsible(False)
+        splitter.setSizes([200, 400])
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(6, 6, 6, 6)
+        layout.addWidget(splitter)
+        self.refresh()
+
+    # --- notes ----------------------------------------------------------------------------------
+
+    def set_story(self, story: Story) -> None:
+        self.story = story
+        self.marks.set_notes(story.notes)
+        self.refresh()
+
+    def ordered_notes(self) -> list[Note]:
+        def start(note: Note) -> int:
+            found = self.marks.range(note.id)
+            return found[0] if found else note.start
+        return sorted(self.story.notes, key=start)
+
+    def refresh(self, select_id: str | None = None) -> None:
+        select_id = select_id or (self.note.id if self.note else None)
+        self.list.blockSignals(True)
+        self.list.clear()
+        for note in self.ordered_notes():
+            item = QListWidgetItem(self._item_text(note))
+            item.setData(ID_ROLE, note.id)
+            self.list.addItem(item)
+        self.list.blockSignals(False)
+        self.empty_label.setVisible(not self.story.notes)
+        self.list.setVisible(bool(self.story.notes))
+        row = next((row for row in range(self.list.count()) if self.list.item(row).data(ID_ROLE) == select_id), -1)
+        self.list.setCurrentRow(row)
+        self._current_changed(self.list.currentItem())
+
+    def _item_text(self, note: Note) -> str:
+        found = self.marks.range(note.id) or (note.start, note.end)
+        excerpt = " ".join(self.passage_text(*found).split())
+        if len(excerpt) > EXCERPT_LENGTH:
+            excerpt = excerpt[:EXCERPT_LENGTH - 1] + "…"
+        check = "  ✓ checked" if note.check else ""
+        return f"{note.title or 'Untitled note'}{check}\n{self.chapter_title_at(found[0])} · “{excerpt}”"
+
+    def add_note(self, start: int, end: int) -> Note:
+        note = Note(start=start, end=end)
+        self.story.notes.append(note)
+        self.marks.add(note.id, start, end)
+        self.refresh(select_id=note.id)
+        self.title_edit.setFocus()
+        self.changed.emit()
+        return note
+
+    def select_note(self, note_id: str | None) -> None:
+        for row in range(self.list.count()):
+            if self.list.item(row).data(ID_ROLE) == note_id:
+                self.list.setCurrentRow(row)
+                return
+
+    def delete_current(self) -> None:
+        if self.note is None or self.read_only:
+            return
+        self.story.notes = [item for item in self.story.notes if item is not self.note]
+        self.marks.remove(self.note.id)
+        self.note = None
+        self.refresh()
+        self.changed.emit()
+
+    def go_to_passage(self) -> None:
+        found = self.marks.range(self.note.id) if self.note else None
+        if found is not None:
+            self.jump_requested.emit(*found)
+
+    def set_read_only(self, read_only: bool) -> None:
+        self.read_only = read_only
+        self.title_edit.setReadOnly(read_only)
+        self.text_edit.setReadOnly(read_only)
+        for widget in (self.links, self.check_box, self.delete_button):
+            widget.setEnabled(not read_only)
+
+    # --- the form ---------------------------------------------------------------------------------
+
+    def _current_changed(self, item: QListWidgetItem | None, _previous=None) -> None:
+        self.note = self.story.note(item.data(ID_ROLE)) if item is not None else None
+        self.marks.select(self.note.id if self.note else None)
+        self.form.setVisible(self.note is not None)
+        if self.note is None:
+            return
+        self._filling = True
+        note = self.note
+        if self.title_edit.text() != note.title:
+            self.title_edit.setText(note.title)
+        if self.text_edit.toPlainText() != note.text:
+            self.text_edit.setPlainText(note.text)
+        self.check_box.setChecked(note.check)
+        self.links.show_note(self.story, note)
+        found = self.marks.range(note.id) or (note.start, note.end)
+        passage = " ".join(self.passage_text(*found).split())
+        self.passage_label.setText(f"On: “{passage[:200]}{'…' if len(passage) > 200 else ''}”"
+                                   if passage else "The passage was deleted; the note stays at that place.")
+        self._filling = False
+
+    def _edited(self) -> None:
+        if self._filling or self.note is None or self.read_only:
+            return
+        self.note.title = self.title_edit.text()
+        self.note.text = self.text_edit.toPlainText()
+        self.note.check = self.check_box.isChecked()
+        self.links.store_into(self.note)
+        item = self.list.currentItem()
+        if item is not None:
+            item.setText(self._item_text(self.note))
+        self.changed.emit()

@@ -161,6 +161,7 @@ class LinkItem(QGraphicsLineItem):
         menu = QMenu(self.graph)
         remove = menu.addAction("Remove link")
         remove.triggered.connect(lambda: self.graph.unlink(self.chapter.link_title, self.event_box.key))
+        remove.setEnabled(not self.graph.read_only)
         menu.exec(event.screenPos())
 
 
@@ -172,6 +173,7 @@ class ChaptersGraph(QGraphicsView):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.story = Story()
+        self.read_only = False
         self.timeline = Timeline()
         self.chapter_titles: list[str] = []
         self.chapter_boxes: list[Box] = []
@@ -248,6 +250,8 @@ class ChaptersGraph(QGraphicsView):
     # --- linking ----------------------------------------------------------------------
 
     def link(self, chapter_title: str, event_id: str) -> None:
+        if self.read_only:
+            return None
         event = self.story.event(event_id)
         if event is not None and chapter_title not in event.chapters:
             event.chapters.append(chapter_title)
@@ -255,6 +259,8 @@ class ChaptersGraph(QGraphicsView):
             self.changed.emit()
 
     def unlink(self, chapter_title: str, event_id: str) -> None:
+        if self.read_only:
+            return None
         event = self.story.event(event_id)
         if event is not None and chapter_title in event.chapters:
             event.chapters.remove(chapter_title)
@@ -263,6 +269,8 @@ class ChaptersGraph(QGraphicsView):
 
     def relink(self, old_title: str, new_title: str | None) -> None:
         """Points every event's link to a missing chapter at another chapter (or removes it)."""
+        if self.read_only:
+            return None
         for event in self.story.events:
             if old_title in event.chapters:
                 event.chapters = [title for title in event.chapters if title != old_title]
@@ -278,9 +286,10 @@ class ChaptersGraph(QGraphicsView):
             for title in dict.fromkeys(self.chapter_titles):
                 action = relink.addAction(title or "Untitled chapter")
                 action.triggered.connect(lambda _checked=False, new=title: self.relink(box.key, new))
-            relink.setEnabled(bool(self.chapter_titles))
+            relink.setEnabled(bool(self.chapter_titles) and not self.read_only)
             remove = menu.addAction("Remove its links")
             remove.triggered.connect(lambda: self.relink(box.key, None))
+            remove.setEnabled(not self.read_only)
         elif box.kind == CHAPTER:
             go = menu.addAction("Go to chapter")
             go.triggered.connect(lambda: self.chapter_activated.emit(box.key))
@@ -324,7 +333,7 @@ class ChaptersGraph(QGraphicsView):
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         box = self.box_at(self.mapToScene(event.position().toPoint()))
-        if box is not None and event.button() == Qt.MouseButton.LeftButton \
+        if box is not None and event.button() == Qt.MouseButton.LeftButton and not self.read_only \
                 and event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
             self._connect_source = box
             start = box.sceneBoundingRect().center()

@@ -22,6 +22,7 @@ class StoryDocument(QObject):
         super().__init__(parent)
         self.story = Story()
         self.path: Path | None = None
+        self.read_only = False  # opened read-only: Save is off, the file is never written
         self._modified = False
 
     @property
@@ -29,6 +30,8 @@ class StoryDocument(QObject):
         return self._modified
 
     def set_modified(self, modified: bool) -> None:
+        if modified and self.read_only:
+            return  # nothing to save, nothing to ask about
         if modified != self._modified:
             self._modified = modified
             self.modified_changed.emit(modified)
@@ -38,25 +41,34 @@ class StoryDocument(QObject):
         return self.path.name if self.path else "Untitled"
 
     def new(self) -> None:
+        self.read_only = False
         self._replace(Story(), None)
 
-    def open(self, path: str | Path) -> None:
+    def open(self, path: str | Path, read_only: bool = False) -> None:
         """Raises BirchFileError; the current story is untouched on failure."""
         path = Path(path).resolve()
-        self._replace(load_story(path), path)
+        story = load_story(path)
+        self.read_only = read_only
+        self._replace(story, path)
 
     def save(self, path: str | Path | None = None) -> Path:
         """Saves to path (Save As) or the current path. Raises BirchFileError or ValueError."""
         target = Path(path).resolve() if path else self.path
         if target is None:
             raise ValueError("no path to save to")
+        if self.read_only and path is None:
+            raise ValueError("the story is open read-only")
         if target.suffix != FILE_EXTENSION:
             target = target.with_name(target.name + FILE_EXTENSION)
         self.about_to_save.emit()
         save_story(self.story, target)
+        if path is not None:
+            self.read_only = False  # Save As: the copy (or the file, chosen on purpose) is editable
         if target != self.path:
             self.path = target
             self.path_changed.emit()
+        else:
+            self.path_changed.emit()  # the read-only state may have changed
         self.set_modified(False)
         return target
 

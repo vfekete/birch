@@ -28,6 +28,7 @@ class EntityForm(QWidget):
         self.pixmaps = PixmapCache()
         self.chapter_titles = lambda: []  # the manuscript's chapter titles, set by the main window
         self.picture_field: PictureField | None = None
+        self.read_only = False
         self._loading = False
         self._bindings: list[tuple[QWidget, str]] = []
 
@@ -149,13 +150,30 @@ class EntityForm(QWidget):
             widget.setText(value)
 
     def set_value(self, attribute: str, value) -> None:
-        if self._loading or self.entity is None:
+        if self._loading or self.entity is None or self.read_only:
             return
         setattr(self.entity, attribute, value)
         if attribute in TITLE_ATTRIBUTES and self.picture_field is not None:
             self.picture_field.refresh()  # the initials
         self.value_changed(attribute)
         self.edited.emit(self.entity)
+
+    def set_read_only(self, read_only: bool) -> None:
+        """Fields stay readable and selectable, but nothing can be changed."""
+        self.read_only = read_only
+        for widget, _attribute in self._bindings:
+            if isinstance(widget, (QLineEdit, QPlainTextEdit)):
+                widget.setReadOnly(read_only)
+            else:
+                widget.setEnabled(not read_only)
+        if self.picture_field is not None:
+            self.picture_field.choose_button.setEnabled(not read_only)
+            self.picture_field.remove_button.setEnabled(not read_only and bool(
+                self.entity is not None and self.entity.picture))
+        self.extra_read_only(read_only)
+
+    def extra_read_only(self, read_only: bool) -> None:
+        """Subclasses lock what isn't a bound field."""
 
     def focus_first(self) -> None:
         if self._bindings:

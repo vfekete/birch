@@ -1,0 +1,221 @@
+import pytest
+from PySide6.QtGui import QTextCursor
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QGraphicsItem
+
+from birch.model import Character, Event, Note, Timeline, TimelineNode
+from birch.model.story import Story
+from birch.services.consistency import NOTE_NOT_MET, NOTE_REMINDER, note_warnings
+from birch.storage.birch_file import load_story, save_story
+from birch.ui.editor.chapters_view import ChaptersView
+from birch.ui.main_window import MainWindow
+
+MANUSCRIPT = "<h1>One</h1><p>Anna walks to the river alone.</p><h1>Two</h1><p>Ben waits at the bridge.</p>"
+
+
+def story_with_people():
+    anna, ben = Character(name="Anna"), Character(name="Ben")
+    meet = Event(title="They meet", character_ids=[anna.id, ben.id], chapters=["Two"])
+    timeline = Timeline(nodes=[TimelineNode(start=5, end=6, event_id=meet.id)])
+    story = Story(characters=[anna, ben], events=[meet], timelines=[timeline], manuscript_html=MANUSCRIPT)
+    return story, anna, ben
+
+
+@pytest.fixture
+def view(qtbot):
+    view = ChaptersView()
+    qtbot.addWidget(view)
+    view.resize(1200, 700)
+    view.show()
+    view.editor.setHtml(MANUSCRIPT)
+    view.refresh_chapters()
+    return view
+
+
+def passage(view, text):
+    start = view.document.find(text).selectionStart()
+    return start, start + len(text)
+
+
+# --- notes -----------------------------------------------------------------------------------
+
+def test_notes_are_saved_and_unlinked(tmp_path):
+    story, anna, ben = story_with_people()
+    story.notes = [Note(title="Should meet", start=5, end=9, character_ids=[anna.id, ben.id], check=True)]
+    save_story(story, tmp_path / "s.birch")
+    loaded = load_story(tmp_path / "s.birch")
+    assert (loaded.notes[0].title, loaded.notes[0].start, loaded.notes[0].check) == ("Should meet", 5, True)
+    loaded.remove_character(loaded.characters[0].id)
+    assert loaded.notes[0].character_ids == [loaded.characters[0].id]
+
+
+def test_adding_a_note_marks_the_passage(view):
+    story, anna, ben = story_with_people()
+    view.notes_panel.set_story(story)
+    assert not view.actions["add_note"].isEnabled()
+    start, end = passage(view, "the river")
+    view.select_range(start, end)
+    assert view.actions["add_note"].isEnabled()
+    view.actions["add_note"].trigger()
+    note = story.notes[0]
+    assert view.left_tabs.currentWidget() is view.notes_panel
+    assert view.note_marks.range(note.id) == (start, end)
+    assert "the river" in view.notes_panel.passage_label.text()
+    QTest.keyClicks(view.notes_panel.title_edit, "Who is waiting")
+    assert note.title == "Who is waiting"
+    view.notes_panel.links.set_ticked(ben.id, True)
+    assert note.character_ids == [ben.id]
+    view.editor.grab()  # paints the highlight
+
+
+def test_notes_follow_edits(view):
+    story, *_people = story_with_people()
+    view.notes_panel.set_story(story)
+    start, end = passage(view, "river")
+    view.select_range(start, end)
+    view.add_note()
+    note_id = story.notes[0].id
+    cursor = QTextCursor(view.document)
+    cursor.setPosition(start - 4)  # inside “the ”
+    cursor.insertText("cold ")
+    assert view.note_marks.range(note_id) == (start + 5, end + 5)
+    view.note_marks.store_into(story.notes)
+    assert (story.notes[0].start, story.notes[0].end) == (start + 5, end + 5)
+    assert view.note_marks.note_at(start + 7) == note_id and view.note_marks.note_at(1) is None
+
+
+def test_cursor_in_a_passage_selects_its_note_and_menu_opens_it(view, monkeypatch):
+    story, *_people = story_with_people()
+    view.notes_panel.set_story(story)
+    for text in ("the river", "the bridge"):
+        view.select_range(*passage(view, text))
+        view.add_note()
+    first, second = story.notes
+    view.left_tabs.setCurrentWidget(view.chapter_panel)
+    view.select_range(passage(view, "river")[0] + 1, passage(view, "river")[0] + 1)
+    assert view.notes_panel.note is first and view.note_marks.selected == first.id
+    menus = []
+    monkeypatch.setattr(view, "exec_menu", lambda menu, _position: menus.append(menu))
+    view.show_context_menu(passage(view, "bridge")[0] + 1, None)
+    action = next(item for item in menus[0].actions() if item.text().startswith("Open note"))
+    action.trigger()
+    assert view.left_tabs.currentWidget() is view.notes_panel and view.notes_panel.note is second
+    view.notes_panel.delete_button.click()
+    assert story.notes == [first] and second.id not in view.note_marks.cursors
+
+
+def test_checked_notes_in_the_story_check():
+    story, anna, ben = story_with_people()
+    titles = ["One", "Two"]
+    timeline = story.timelines[0]
+    story.events.append(Event(title="Walk", character_ids=[anna.id], chapters=["One"]))
+    timeline.nodes.append(TimelineNode(start=1, end=2, event_id=story.events[-1].id))
+    early = Note(title="Should know", character_ids=[anna.id, ben.id], check=True)
+    late = Note(title="Fine here", character_ids=[anna.id, ben.id], check=True)
+    reminder = Note(title="Remember", text="The river matters", check=True)
+    quiet = Note(title="Not checked", character_ids=[anna.id, ben.id])
+    story.notes = [early, late, reminder, quiet]
+    places = {early.id: (0, 10), late.id: (1, 40), reminder.id: (1, 50), quiet.id: (0, 12)}
+    warnings = note_warnings(story, timeline, titles, places)
+    assert [(warning.kind, warning.position) for warning in warnings] == [(NOTE_NOT_MET, 10), (NOTE_REMINDER, 50)]
+    assert "Anna and Ben should know each other" in warnings[0].message
+    assert "The river matters" in warnings[1].message
+
+
+# --- the window -----------------------------------------------------------------------------------
+
+@pytest.fixture
+def window(qtbot, settings):
+    window = MainWindow(settings)
+    window.show()
+    yield window
+    window.document.set_modified(False)
+    window.close()
+    window.deleteLater()
+
+
+def open_story(qtbot, window, path, read_only=False):
+    assert window.open_path(str(path), read_only=read_only)
+    qtbot.waitUntil(lambda: not window._loading_story)
+
+
+def test_notes_survive_save_and_reopen(qtbot, window, tmp_path):
+    story, *_people = story_with_people()
+    path = tmp_path / "s.birch"
+    save_story(story, path)
+    open_story(qtbot, window, path)
+    view = window.chapters_view
+    view.select_range(*passage(view, "the bridge"))
+    view.add_note()
+    assert window.document.modified
+    cursor = QTextCursor(view.document)
+    cursor.setPosition(4)
+    cursor.insertText("Early ")
+    window.save_story()
+    open_story(qtbot, window, path)
+    note = window.document.story.notes[0]
+    assert window.chapters_view.passage_text(*window.chapters_view.note_marks.range(note.id)) == "the bridge"
+
+
+def test_read_only_changes_nothing_and_never_writes(qtbot, window, tmp_path):
+    story, *_people = story_with_people()
+    path = tmp_path / "s.birch"
+    save_story(story, path)
+    before = path.read_bytes()
+    open_story(qtbot, window, path, read_only=True)
+    assert "[read-only]" in window.windowTitle() and window.read_only_action.isChecked()
+    assert not window.save_action.isEnabled() and window.read_only_label.isVisibleTo(window)
+    view = window.chapters_view
+    text = view.document.toPlainText()
+    view.editor.setFocus()
+    QTest.keyClicks(view.editor, "typed")
+    view.delete_chapter(0)
+    view.new_chapter()
+    view.replace_range(0, 3, "xyz")
+    assert view.document.toPlainText() == text
+    for key in ("bold", "paste", "new_chapter", "undo", "add_note"):
+        assert not view.actions[key].isEnabled(), key
+    view.select_range(*passage(view, "river"))
+    assert not view.actions["add_note"].isEnabled() and not view.actions["cut"].isEnabled()
+    assert view.actions["copy"].isEnabled()
+
+    window.show_section("characters")
+    board = window.characters_view.board
+    assert not board.new_button.isEnabled()
+    board.add_entity()
+    assert len(window.document.story.characters) == 2
+    form = board.character_form
+    assert form.name_edit.isReadOnly() and not form.add_relationship_button.isEnabled()
+    window.characters_view.show_graph()
+    node = next(iter(window.characters_view.graph.nodes.values()))
+    assert not node.flags() & QGraphicsItem.GraphicsItemFlag.ItemIsMovable
+    window.show_section("timeline")
+    graph = window.timeline_view.graph
+    assert graph.add_node(3, 0) is None and len(graph.timeline.nodes) == 1
+    assert not window.timeline_view.duplicate_button.isEnabled()
+
+    window.autosave()
+    assert not window.document.modified and path.read_bytes() == before
+
+
+def test_save_as_makes_an_editable_copy(qtbot, window, tmp_path, monkeypatch):
+    story, *_people = story_with_people()
+    path = tmp_path / "s.birch"
+    save_story(story, path)
+    open_story(qtbot, window, path, read_only=True)
+    copy = tmp_path / "copy.birch"
+    monkeypatch.setattr(window, "ask_save_path", lambda: str(copy))
+    window.save_action.trigger() if window.save_action.isEnabled() else window.save_story()
+    assert copy.exists() and not window.document.read_only
+    assert "[read-only]" not in window.windowTitle() and window.save_action.isEnabled()
+    assert not window.chapters_view.editor.isReadOnly()
+
+
+def test_read_only_switch_in_the_file_menu(qtbot, window):
+    window.read_only_action.trigger()
+    assert window.document.read_only and window.chapters_view.editor.isReadOnly()
+    window.read_only_action.trigger()
+    assert not window.document.read_only and not window.chapters_view.editor.isReadOnly()
+    assert window.chapters_view.actions["bold"].isEnabled()
+    window.boards["places"].new_button.click()
+    assert len(window.document.story.places) == 1

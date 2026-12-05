@@ -9,6 +9,8 @@ Rules (also shown in the Story check panel):
   linked events keeps the time of the chapter before it.
 - Two characters first meet in the earliest event (or box) that has both of them.
 - At a chapter, a character knows the events they take part in up to that chapter's story time.
+- A note ticked “Check in the Story check” that links two or more characters: they should have met
+  by the story time of the note's chapter. A ticked note without such a rule is listed as a reminder.
 """
 
 from __future__ import annotations
@@ -32,6 +34,8 @@ TOGETHER_TOO_EARLY = "together-too-early"
 MISSING_CHAPTER = "missing-chapter"
 USED_WITHOUT_CHAPTER = "used-without-chapter"
 BACKWARDS_ARROW = "backwards-arrow"
+NOTE_NOT_MET = "note-not-met"
+NOTE_REMINDER = "note-reminder"
 
 
 @dataclass(frozen=True)
@@ -172,8 +176,10 @@ def knowledge(story: Story, timeline: Timeline, character_id: str, until: float 
 # --- the analysis ---------------------------------------------------------------------------
 
 def analyse(story: Story, timeline: Timeline, titles: list[str], paragraphs: Iterable[Paragraph],
-            time_label=str) -> Generator[tuple[int, int] | None, None, Analysis]:
-    """Steps for a Task; returns the Analysis. paragraphs may be a lazy generator."""
+            time_label=str, note_places: dict[str, tuple[int, int]] | None = None,
+            ) -> Generator[tuple[int, int] | None, None, Analysis]:
+    """Steps for a Task; returns the Analysis. paragraphs may be a lazy generator.
+    note_places: note id -> (chapter index, position) where its passage is now."""
     names = names_of(story)
     pattern = mention_pattern(names)
     characters = {character.id: character for character in story.characters}
@@ -207,8 +213,44 @@ def analyse(story: Story, timeline: Timeline, titles: list[str], paragraphs: Ite
                             paragraph.chapter, paragraph.position))
         if count % STEP_PARAGRAPHS == 0:
             yield (paragraph.position, 0)
+    analysis.warnings.extend(note_warnings(story, timeline, titles, note_places or {}, time_label))
     analysis.warnings.extend(story_warnings(story, timeline, titles, time_label))
     return analysis
+
+
+def note_warnings(story: Story, timeline: Timeline, titles: list[str], note_places: dict[str, tuple[int, int]],
+                  time_label=str) -> list[Warning]:
+    """Ticked notes: linked characters that haven't met by the note's chapter, or a reminder."""
+    warnings = []
+    times = chapter_times(story, timeline, titles)
+    characters = {character.id: character for character in story.characters}
+    for note in story.notes:
+        if not note.check:
+            continue
+        chapter, position = note_places.get(note.id, (-1, note.start))
+        where = titles[chapter] if 0 <= chapter < len(titles) else "before the first chapter"
+        name = note.title or "Untitled note"
+        people = [character_id for character_id in note.character_ids if character_id in characters]
+        if len(people) < 2:
+            excerpt = " ".join(note.text.split())[:120]
+            warnings.append(Warning(NOTE_REMINDER, f"Note “{name}” ({where}): {excerpt or 'to check'}",
+                                    chapter if chapter >= 0 else None, position))
+            continue
+        chapter_time = times[chapter] if 0 <= chapter < len(times) else None
+        for index, first in enumerate(people):
+            for second in people[index + 1:]:
+                meeting = first_meeting(story, timeline, first, second)
+                pair = f"{characters[first].name} and {characters[second].name}"
+                if meeting is None:
+                    problem = "but no event or timeline box has both of them yet"
+                elif chapter_time is not None and meeting.time is not None and meeting.time > chapter_time:
+                    problem = (f"but they first meet later: “{meeting.title}” ({time_label(meeting.time)}, "
+                               f"this chapter is at {time_label(chapter_time)})")
+                else:
+                    continue
+                warnings.append(Warning(NOTE_NOT_MET, f"Note “{name}” ({where}): {pair} should know each other "
+                                        f"by now, {problem}.", chapter if chapter >= 0 else None, position))
+    return warnings
 
 
 def story_warnings(story: Story, timeline: Timeline, titles: list[str], time_label=str) -> list[Warning]:

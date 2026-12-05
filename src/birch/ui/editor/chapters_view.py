@@ -28,6 +28,8 @@ from birch.ui.editor.page_view import PageView
 from birch.ui.editor.pages import QT_LAYOUT_LIMIT, frame_inset, layout_device, layout_dpi_for, page_geometry
 from birch.services.consistency import mention_at
 from birch.ui.editor.search_panel import SearchPanel
+from birch.ui.editor.note_marks import NoteMarks
+from birch.ui.editor.notes_panel import NotesPanel
 from birch.ui.editor.story_check import StoryCheckPanel
 from birch.ui.editor.spelling import Spelling
 from birch.ui.tasks import Steps, Task, run_with_waiter
@@ -61,9 +63,11 @@ class ChaptersView(QWidget):
     translate_requested = Signal()  # the window asks about privacy and shows the result
     message = Signal(str)
     open_requested = Signal(str)  # a character, place or event to show on its board
+    notes_changed = Signal()  # a note was added, edited or deleted
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.read_only = False  # see set_read_only
         self.editor = ManuscriptEditor()
         self.document = self.editor.document()
         self.delimiter_style = DEFAULT_DELIMITER_STYLE
@@ -90,9 +94,13 @@ class ChaptersView(QWidget):
         # The Story check shares the chapter list's column: opening it must not change the text's
         # width, which would re-wrap the whole manuscript (seconds for a very long one).
         self.story_check = StoryCheckPanel(self.document, lambda: list(self.chapter_index.titles))
+        self.story_check.note_places = self.note_places
+        self.note_marks = NoteMarks(self.document, self)
+        self.notes_panel = NotesPanel(self.note_marks, self.chapter_title_at, self.passage_text)
         self.left_tabs = QTabWidget()
         self.left_tabs.setDocumentMode(True)
         self.left_tabs.addTab(self.chapter_panel, "Chapters")
+        self.left_tabs.addTab(self.notes_panel, "Notes")
         self.left_tabs.addTab(self.story_check, "Story check")
         self.left_tabs.currentChanged.connect(
             lambda index: self.actions["story_check"].setChecked(self.left_tabs.widget(index) is self.story_check))
@@ -153,7 +161,8 @@ class ChaptersView(QWidget):
         self.page_view.paginator.changed.connect(self._pages_changed)
         self.document.undoAvailable.connect(self.actions["undo"].setEnabled)
         self.document.redoAvailable.connect(self.actions["redo"].setEnabled)
-        self.editor.copyAvailable.connect(self.actions["cut"].setEnabled)
+        self.editor.copyAvailable.connect(lambda available: self.actions["cut"].setEnabled(
+            available and not self.read_only))
         self.editor.copyAvailable.connect(self.actions["copy"].setEnabled)
 
         panel = self.chapter_panel
@@ -168,6 +177,15 @@ class ChaptersView(QWidget):
         self.search_panel.hit_activated.connect(self.select_range)
         self.search_panel.closed.connect(self.focus_text)
         self.story_check.closed.connect(lambda: self.show_story_check(False))
+        self.editor.note_marks = self.note_marks
+        self.note_marks.changed.connect(self.editor.viewport().update)
+        self.note_marks.changed.connect(self.page_view.viewport().update)
+        self.notes_panel.jump_requested.connect(self.select_range)
+        self.notes_panel.changed.connect(self.notes_changed)
+        self.notes_panel.changed.connect(self.story_check.mark_outdated)
+        self.editor.cursorPositionChanged.connect(self._select_note_at_cursor)
+        self.editor.copyAvailable.connect(lambda available: self.actions["add_note"].setEnabled(
+            available and not self.read_only))
         self.story_check.open_requested.connect(self.open_requested)
         self.story_check.jump_requested.connect(lambda position: self.select_range(position, position))
         self.refresh_chapters()
@@ -217,6 +235,9 @@ class ChaptersView(QWidget):
         self._action("page_view", "&Page view", lambda checked: self.page_view_toggled.emit(checked),
                      "Ctrl+Shift+P", checkable=True,
                      tooltip="Show pages with margins (Ctrl+Shift+P); zoom out to see several side by side")
+        self._action("add_note", "Add &note…", self.add_note, "Ctrl+Alt+M",
+                     tooltip="Note on the selected text: a title, your thoughts, links to the boards "
+                             "(Ctrl+Alt+M)").setEnabled(False)
         self._action("story_check", "Story &check", self.show_story_check, "Ctrl+Shift+K", checkable=True,
                      tooltip="Who is mentioned where, who met whom when, who knows what, and warnings "
                              "(Ctrl+Shift+K); rule-based and offline")
@@ -562,16 +583,22 @@ class ChaptersView(QWidget):
     # --- paragraph and chapter editing -----------------------------------
 
     def set_paragraph_level(self, level: int) -> None:
+        if self.read_only:
+            return
         self.editor.set_paragraph_level(level)
         self._update_format_state()
         self.focus_text()
 
     def new_chapter(self) -> None:
+        if self.read_only:
+            return
         count = len(self.chapter_index)
         self.editor.insert_chapter(f"Chapter {count + 1}")
         self.focus_text()
 
     def insert_scene_break(self) -> None:
+        if self.read_only:
+            return
         self.editor.insert_scene_break(self.delimiter_style)
         self.focus_text()
 
@@ -629,14 +656,20 @@ class ChaptersView(QWidget):
         self.message.emit(text)
 
     def move_chapter(self, source: int, target: int) -> None:
+        if self.read_only:
+            return
         chapters.move_chapter(self.document, source, target)
         self._after_chapter_change(target, "Chapter moved (Ctrl+Z to undo)")
 
     def duplicate_chapter(self, index: int) -> None:
+        if self.read_only:
+            return
         chapters.duplicate_chapter(self.document, index)
         self._after_chapter_change(index + 1, "Chapter duplicated")
 
     def delete_chapter(self, index: int) -> None:
+        if self.read_only:
+            return
         chapters.delete_chapter(self.document, index)
         remaining = len(self.chapter_index)
         self._after_chapter_change(min(index, remaining - 1), "Chapter deleted (Ctrl+Z to undo)")
@@ -646,11 +679,15 @@ class ChaptersView(QWidget):
         self.message.emit("Chapter copied")
 
     def cut_chapter(self, index: int) -> None:
+        if self.read_only:
+            return
         self.copy_chapter(index)
         self.delete_chapter(index)
         self.message.emit("Chapter cut (Ctrl+Z to undo)")
 
     def paste_chapters(self, after_index: int) -> None:
+        if self.read_only:
+            return
         contents = chapters.chapters_from_mime(QApplication.clipboard().mimeData())
         if not contents:
             self.message.emit("The clipboard holds no chapters. Copy a chapter from the list first.")
@@ -665,6 +702,74 @@ class ChaptersView(QWidget):
     def open_search(self, replace: bool = False) -> None:
         selected = self.editor.textCursor().selectedText()
         self.search_panel.open_panel(selected if " " not in selected else "", focus_replace=replace)
+
+    # --- read-only ------------------------------------------------------------
+
+    EDITING_ACTIONS = ("undo", "redo", "cut", "paste", "duplicate", "delete", "replace", "bold", "italic",
+                       "underline", "style_0", "style_1", "style_2", "style_3", "new_chapter", "scene_break",
+                       "add_note")
+
+    def set_read_only(self, read_only: bool) -> None:
+        """Nothing in the manuscript can change: typing, formatting, chapter operations, replacing."""
+        self.read_only = read_only
+        self.editor.setReadOnly(read_only)
+        self.editor.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse | Qt.TextInteractionFlag.TextSelectableByKeyboard
+            if read_only else Qt.TextInteractionFlag.TextEditorInteraction)
+        cursor = self.editor.textCursor()
+        for key in self.EDITING_ACTIONS:
+            action = self.actions[key]
+            if read_only:
+                action.setEnabled(False)
+            elif key == "undo":
+                action.setEnabled(self.document.isUndoAvailable())
+            elif key == "redo":
+                action.setEnabled(self.document.isRedoAvailable())
+            elif key in ("cut", "add_note"):
+                action.setEnabled(cursor.hasSelection())
+            else:
+                action.setEnabled(True)
+        self.style_combo.setEnabled(not read_only)
+        self.chapter_panel.set_read_only(read_only)
+        self.search_panel.set_read_only(read_only)
+        self.notes_panel.set_read_only(read_only)
+
+    # --- notes ----------------------------------------------------------------
+
+    def chapter_title_at(self, position: int) -> str:
+        index = self.chapter_index.index_at(position)
+        titles = self.chapter_index.titles
+        return titles[index] if 0 <= index < len(titles) else "Before the first chapter"
+
+    def passage_text(self, start: int, end: int) -> str:
+        cursor = QTextCursor(self.document)
+        cursor.setPosition(min(start, self.document.characterCount() - 1))
+        cursor.setPosition(min(end, self.document.characterCount() - 1), QTextCursor.MoveMode.KeepAnchor)
+        return cursor.selectedText().replace("\u2029", " ")
+
+    def note_places(self) -> dict[str, tuple[int, int]]:
+        """Note id -> (chapter index, position) for the Story check."""
+        places = {}
+        for note_id in self.note_marks.cursors:
+            start, _end = self.note_marks.range(note_id)
+            places[note_id] = (self.chapter_index.index_at(start), start)
+        return places
+
+    def add_note(self) -> None:
+        cursor = self.editor.textCursor()
+        if not cursor.hasSelection() or self.read_only:
+            return
+        self.left_tabs.setCurrentWidget(self.notes_panel)
+        self.notes_panel.add_note(cursor.selectionStart(), cursor.selectionEnd())
+
+    def open_note(self, note_id: str) -> None:
+        self.left_tabs.setCurrentWidget(self.notes_panel)
+        self.notes_panel.select_note(note_id)
+
+    def _select_note_at_cursor(self) -> None:
+        note_id = self.note_marks.note_at(self.editor.textCursor().position())
+        if note_id is not None:
+            self.notes_panel.select_note(note_id)
 
     def show_story_check(self, shown: bool) -> None:
         self.left_tabs.setCurrentWidget(self.story_check if shown else self.chapter_panel)
@@ -687,7 +792,7 @@ class ChaptersView(QWidget):
         Translate when text is selected. Suggestions arrive while the menu is open."""
         menu = self.editor.createStandardContextMenu()
         first = menu.actions()[0] if menu.actions() else None
-        misspelling = self.spelling.misspelling_at(self.document, position)
+        misspelling = None if self.read_only else self.spelling.misspelling_at(self.document, position)
         if misspelling is not None:
             waiting = QAction("Looking for suggestions…", menu)
             waiting.setEnabled(False)
@@ -717,6 +822,16 @@ class ChaptersView(QWidget):
                     waiting.setText("No suggestions")
 
             stop_suggestions = self.spelling.suggest(misspelling.word, add_suggestion, done)
+        note_id = self.note_marks.note_at(position)
+        if note_id is not None:
+            note = self.notes_panel.story.note(note_id)
+            open_note = QAction(f"Open note: {(note.title if note else '') or 'Untitled note'}", menu)
+            open_note.triggered.connect(lambda: self.open_note(note_id))
+            menu.insertAction(first, open_note)
+        if self.editor.textCursor().hasSelection() and not self.read_only:
+            menu.insertAction(first, self.actions["add_note"])
+        if note_id is not None or self.editor.textCursor().hasSelection():
+            menu.insertSeparator(first)
         block = self.document.findBlock(position)
         entity_id = mention_at(block.text(), position - block.position(), self.story_check.story)
         if entity_id is not None:
@@ -737,6 +852,8 @@ class ChaptersView(QWidget):
         menu.exec(global_position)  # its own method so tests can run the menu without a modal loop
 
     def replace_range(self, start: int, length: int, text: str) -> None:
+        if self.read_only:
+            return
         cursor = QTextCursor(self.document)
         cursor.setPosition(start)
         cursor.setPosition(start + length, QTextCursor.MoveMode.KeepAnchor)
