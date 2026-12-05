@@ -27,12 +27,13 @@ from birch.model.story import Story
 from birch.model.timeline import UNITS, Timeline, TimelineNode
 from birch.services.consistency import VARIANT_SETTING
 from birch.ui.boards.entity_board import Card
-from birch.ui.boards.entity_form import EntityForm
+from birch.ui.boards.entity_form import NOTHING_SELECTED, EntityForm
 from birch.ui.graph.chapters_graph import ChaptersGraph
 from birch.ui.graph.time_axis import change_unit, span_label, start_date
 from birch.ui.graph.timeline_graph import MAX_PIXELS_PER_UNIT, MIN_PIXELS_PER_UNIT, TimelineGraph
 
 TIME_LIMIT = 1_000_000
+NO_TIME = -TIME_LIMIT - 1  # the spin boxes' minimum, shown empty: the box has no time
 TIMELINE_TAB, CHAPTERS_TAB = range(2)
 
 
@@ -43,12 +44,12 @@ class NodeForm(EntityForm):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__("box", parent)
-        self.nothing_label.setText("Select a box, or double-click the timeline to add one.")
         self.timeline = Timeline()
         self.title_edit = self.line_edit("title", "What happens (or leave empty to use the event's title)")
         self.start_spin, self.end_spin = QDoubleSpinBox(), QDoubleSpinBox()
         for spin in (self.start_spin, self.end_spin):
-            spin.setRange(-TIME_LIMIT, TIME_LIMIT)
+            spin.setRange(NO_TIME, TIME_LIMIT)
+            spin.setSpecialValueText(" ")  # shown at NO_TIME
             spin.setDecimals(2)
             spin.setKeyboardTracking(False)
             spin.valueChanged.connect(self._span_edited)
@@ -101,9 +102,10 @@ class NodeForm(EntityForm):
             return
         for spin, value in ((self.start_spin, node.start), (self.end_spin, node.end)):
             spin.blockSignals(True)
-            spin.setValue(value)
+            spin.setValue(value if node.timed else NO_TIME)
             spin.blockSignals(False)
-        self.span_label.setText(span_label(self.timeline, node.start, node.end))
+        self.span_label.setText(span_label(self.timeline, node.start, node.end) if node.timed
+                                else "No time: it was moved by hand. Type when it starts.")
         self.event_combo.clear()
         self.event_combo.addItem("(none)", None)
         for event in sorted(self.story.events, key=lambda item: item.title.casefold()):
@@ -119,6 +121,15 @@ class NodeForm(EntityForm):
         if self._loading or self.entity is None or self.read_only:
             return
         start, end = self.start_spin.value(), self.end_spin.value()
+        length = self.entity.end - self.entity.start
+        if start == NO_TIME and end == NO_TIME:
+            return
+        if start == NO_TIME:  # only the end was typed: the box keeps its length
+            start = end - length
+            self._show_value(self.start_spin, start)
+        if end == NO_TIME:
+            end = start + length
+            self._show_value(self.end_spin, end)
         if end <= start:
             end = start + 1
             self.end_spin.blockSignals(True)
@@ -126,6 +137,12 @@ class NodeForm(EntityForm):
             self.end_spin.blockSignals(False)
         self.span_label.setText(span_label(self.timeline, start, end))
         self.span_changed.emit(self.entity, start, end)
+
+    @staticmethod
+    def _show_value(spin: QDoubleSpinBox, value: float) -> None:
+        spin.blockSignals(True)
+        spin.setValue(value)
+        spin.blockSignals(False)
 
     def _event_chosen(self, index: int) -> None:
         if self.entity is not None:
@@ -233,8 +250,8 @@ class TimelineView(QWidget):
         zoom_in.setToolTip("Show less time, in more detail (Ctrl+wheel)")
         zoom_out.clicked.connect(lambda: self.graph.zoom_by(-1))
         zoom_in.clicked.connect(lambda: self.graph.zoom_by(1))
-        hint = QLabel("Double-click to add a box · drag a box up or down between lanes (its time stays) · "
-                      "Shift+drag to another box: leads to · right-click for more")
+        hint = QLabel("Double-click to add a box · Ctrl+click to select several · drag to move (moved sideways, the "
+                      "time is cleared) · Delete removes · Shift+drag to another box: leads to · right-click for more")
         hint.setEnabled(False)
         hint.setWordWrap(True)
         graph_bar = QHBoxLayout()
@@ -294,7 +311,7 @@ class TimelineView(QWidget):
         graph.changed.connect(self.changed)
         graph.message.connect(self.message)
         graph.open_requested.connect(self.open_requested)
-        graph.node_selected.connect(self.form.show_entity)
+        graph.node_selected.connect(self._show_selected)
         graph.edit_requested.connect(self._edit_node)
         self.form.edited.connect(self._node_edited)
         self.form.place_added.connect(lambda _place: self.changed.emit())
@@ -304,6 +321,12 @@ class TimelineView(QWidget):
         self.chapters_graph.changed.connect(self.changed)
         self.chapters_graph.open_requested.connect(self.open_requested)
         self.chapters_graph.chapter_activated.connect(self.chapter_activated)
+
+    def _show_selected(self, node: TimelineNode | None) -> None:
+        """The form edits one box; with several selected it says how many."""
+        count = len(self.graph.selected_nodes())
+        self.form.nothing_label.setText(f"Details\n{count} boxes selected" if count > 1 else NOTHING_SELECTED)
+        self.form.show_entity(node)
 
     def set_read_only(self, read_only: bool) -> None:
         """Variants can still be looked at and compared, but nothing changes."""

@@ -1,6 +1,7 @@
 import pytest
 from PySide6.QtCore import QMimeData, Qt
 from PySide6.QtGui import QFont, QTextCharFormat, QTextCursor, QTextFormat
+from PySide6.QtTest import QTest
 
 from birch.ui.editor.chapters import find_chapters
 from birch.ui.editor.manuscript_editor import CHAPTER_TOP_MARGIN, ManuscriptEditor
@@ -200,3 +201,33 @@ def test_text_typed_into_a_heading_is_heading_sized(editor, qtbot):
     last = list(editor.document().begin())[-1].fragment().charFormat()
     assert last.intProperty(QTextFormat.Property.FontSizeAdjustment) == 3
 
+
+
+def test_every_enter_makes_a_new_paragraph(editor):
+    """Qt 6.12's own Enter only cleared the block format of an empty paragraph that had one
+    (all paragraphs loaded from HTML have margins), so each empty line took two presses."""
+    editor.setHtml('<p style=" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; '
+                   '-qt-block-indent:0; text-indent:0px;">1:1 This is new line</p>')
+    editor.moveCursor(QTextCursor.MoveOperation.End)
+    for expected in (2, 3, 4):
+        QTest.keyClick(editor, Qt.Key.Key_Return)
+        assert editor.document().blockCount() == expected
+    editor.document().undo()
+    assert editor.document().blockCount() == 3  # one Enter, one undo step
+
+
+def test_enter_after_new_chapter_then_text(editor):
+    editor.insert_chapter("Chapter 1")
+    QTest.keyClicks(editor, "1:1 This is new line")
+    QTest.keyClick(editor, Qt.Key.Key_Return)
+    QTest.keyClick(editor, Qt.Key.Key_Return)
+    QTest.keyClicks(editor, "Next")
+    texts = [editor.document().findBlockByNumber(i).text() for i in range(editor.document().blockCount())]
+    assert texts == ["Chapter 1", "1:1 This is new line", "", "Next"]
+    assert editor.textCursor().blockFormat().headingLevel() == 0
+
+
+def test_shift_enter_is_a_line_break_inside_the_paragraph(editor):
+    type_text(editor, "one")
+    QTest.keyClick(editor, Qt.Key.Key_Return, Qt.KeyboardModifier.ShiftModifier)
+    assert editor.document().blockCount() == 1

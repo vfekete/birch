@@ -2,6 +2,27 @@
 
 Follows [semantic versioning](https://semver.org).
 
+## 1.7.1 — Board polish
+- The boards' add button says just **New**, the filter field just
+  **Filter…** (the section already names what is there); an empty board
+  says “Click “New” to add a new entry.”
+- With nothing selected, the details panel — on the boards and on the
+  Timeline — shows “Details / Nothing selected…” in its middle.
+- Timeline: **Delete** removes the selected box. Boxes can be dragged
+  anywhere; one moved sideways stays where it is dropped but loses its
+  time (dashed outline, empty from/to) until a time is typed. Story check
+  and the Chapters tab leave boxes without a time out.
+- Timeline boxes selected together (Ctrl+click) act together: dropped,
+  each settles inside its lane; if one would land on another box, they
+  all go back. Delete (key, right-click menu) removes all of them; the
+  details panel says how many are selected.
+- Fixed: Enter on an empty line had to be pressed twice. Qt 6.12's Enter
+  only cleared the paragraph formatting of an empty paragraph that had
+  any (all loaded paragraphs do); the editor now always starts a new
+  paragraph itself. Shift+Enter still breaks the line inside one.
+- Stored as `timed` on timeline boxes; older stories open with all boxes
+  timed.
+
 ## 1.7.0 — Zen mode
 - **View → Zen mode** (Ctrl+Alt+Z): only the manuscript with its toolbar,
   the menus and the status bar. The section list, the Chapters / Notes /

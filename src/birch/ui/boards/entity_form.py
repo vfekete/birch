@@ -14,6 +14,9 @@ from birch.ui.boards.pictures import PixmapCache
 TITLE_ATTRIBUTES = ("name", "title")
 
 
+NOTHING_SELECTED = "Details\nNothing selected…"  # the empty form, in the middle of its panel
+
+
 class EntityForm(QWidget):
     """Subclasses add bound fields in __init__ and say what the entity's card shows."""
 
@@ -39,11 +42,11 @@ class EntityForm(QWidget):
         self.content_layout = QVBoxLayout(self.content)
         self.content_layout.setContentsMargins(0, 0, 0, 0)
         self.content_layout.addLayout(self.fields)
-        self.nothing_label = QLabel(f"Select a {noun}, or add one with “New {noun}”.")
+        self.nothing_label = QLabel(NOTHING_SELECTED)
         self.nothing_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.nothing_label.setWordWrap(True)
         layout = QVBoxLayout(self)
-        layout.addWidget(self.nothing_label)
+        layout.addWidget(self.nothing_label, 1)  # takes the whole height, so the text sits in the middle
         layout.addWidget(self.content)
         layout.addStretch()
 

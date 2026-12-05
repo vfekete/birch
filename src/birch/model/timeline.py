@@ -18,6 +18,7 @@ class TimelineNode:
     start: float = 1.0
     end: float = 2.0
     lane: int = 0
+    timed: bool = True  # False: dragged somewhere by hand, start/end only keep its place until a time is typed
     event_id: str | None = None
     place_id: str | None = None
     character_ids: list[str] = field(default_factory=list)

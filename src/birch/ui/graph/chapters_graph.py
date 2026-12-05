@@ -52,7 +52,7 @@ def event_times(timeline: Timeline) -> dict[str, float]:
     """Earliest start of each event's boxes on the timeline."""
     times: dict[str, float] = {}
     for node in timeline.nodes:
-        if node.event_id:
+        if node.event_id and node.timed:
             times[node.event_id] = min(times.get(node.event_id, node.start), node.start)
     return times
 

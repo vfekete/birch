@@ -202,14 +202,14 @@ class EntityBoard(QWidget):
         form.place_added.connect(lambda _place: self.changed.emit())
         form.open_requested.connect(self.open_requested)
 
-        self.new_button = QPushButton(f"New {noun}")
+        self.new_button = QPushButton("New")
         self.new_button.setToolTip(f"Add a {noun} (Insert in the card list)")
         self.new_button.clicked.connect(self.add_entity)
         self.delete_button = QPushButton("Delete")
         self.delete_button.setToolTip(f"Delete the selected {noun} (Delete in the card list)")
         self.delete_button.clicked.connect(self.delete_current)
         self.filter_edit = QLineEdit()
-        self.filter_edit.setPlaceholderText(f"Filter {plural}…")
+        self.filter_edit.setPlaceholderText("Filter…")
         self.filter_edit.setClearButtonEnabled(True)
         self.filter_edit.textChanged.connect(self.apply_filter)
 
@@ -389,7 +389,7 @@ class EntityBoard(QWidget):
             item.setHidden(not shown)
             visible += shown
         if self.card_list.count() == 0:
-            self.empty_label.setText(f"No {self.plural} yet.\nClick “New {self.noun}” to add the first one.")
+            self.empty_label.setText("Click “New” to add a new entry.")
         elif visible == 0:
             self.empty_label.setText(f"No {self.plural} match the filter.")
         self.cards_stack.setCurrentWidget(self.card_list if visible else self.empty_label)

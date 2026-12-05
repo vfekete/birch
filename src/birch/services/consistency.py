@@ -126,7 +126,7 @@ def mention_at(text: str, offset: int, story: Story) -> str | None:
 def event_times(timeline: Timeline) -> dict[str, float]:
     times: dict[str, float] = {}
     for node in timeline.nodes:
-        if node.event_id:
+        if node.event_id and node.timed:
             times[node.event_id] = min(times.get(node.event_id, node.start), node.start)
     return times
 
@@ -157,7 +157,8 @@ def first_meeting(story: Story, timeline: Timeline, first: str, second: str) -> 
     for node in timeline.nodes:
         if first in node.character_ids and second in node.character_ids:
             event = story.event(node.event_id)
-            meetings.append(Meeting(node.title or (event.title if event else ""), node.start, event))
+            meetings.append(Meeting(node.title or (event.title if event else ""),
+                                    node.start if node.timed else None, event))
     timed = [meeting for meeting in meetings if meeting.time is not None]
     if timed:
         return min(timed, key=lambda meeting: meeting.time)
@@ -267,7 +268,8 @@ def story_warnings(story: Story, timeline: Timeline, titles: list[str], time_lab
                                     "but no chapter is linked to it.", entity_id=event.id))
     for edge in timeline.edges:
         source, target = timeline.node(edge.from_id), timeline.node(edge.to_id)
-        if source is not None and target is not None and target.start < source.start:
+        if source is not None and target is not None and source.timed and target.timed \
+                and target.start < source.start:
             def title(node):
                 event = story.event(node.event_id)
                 return node.title or (event.title if event else "") or "Untitled"
