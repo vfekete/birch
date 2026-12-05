@@ -14,7 +14,6 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QPushButton,
     QTabWidget,
-    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -63,7 +62,7 @@ class StoryCheckPanel(QWidget):
     open_requested = Signal(str)  # an entity id
     note_requested = Signal(str)  # a note id
     jump_requested = Signal(int)  # a manuscript position
-    closed = Signal()
+    status_changed = Signal(str)  # the summary the window shows in its status bar
 
     def __init__(self, document: QTextDocument, chapter_titles: Callable[[], list[str]],
                  parent: QWidget | None = None) -> None:
@@ -83,22 +82,9 @@ class StoryCheckPanel(QWidget):
         document.contentsChanged.connect(self.mark_outdated)
 
         self.refresh_button = QPushButton("Check again")
+        self.refresh_button.setToolTip("How Birch checks (no AI, nothing leaves the computer):\n\n" + RULES)
         self.refresh_button.clicked.connect(self.refresh)
-        rules = QToolButton()
-        rules.setText("?")
-        rules.setToolTip("How Birch checks (no AI, nothing leaves the computer):\n\n" + RULES)
-        close = QToolButton()
-        close.setText("✕")
-        close.setToolTip("Back to the chapter list (Ctrl+Shift+K)")
-        close.clicked.connect(self.closed)
-        header = QHBoxLayout()
-        header.addStretch()
-        header.addWidget(self.refresh_button)
-        header.addWidget(rules)
-        header.addWidget(close)
-        self.status_label = QLabel()
-        self.status_label.setEnabled(False)
-        self.status_label.setWordWrap(True)
+        self.status_text = ""
 
         self.chapter_label = QLabel()
         self.chapter_label.setWordWrap(True)
@@ -160,9 +146,11 @@ class StoryCheckPanel(QWidget):
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(6, 6, 6, 6)
-        layout.addLayout(header)
-        layout.addWidget(self.status_label)
         layout.addWidget(self.tabs, 1)
+        footer = QHBoxLayout()
+        footer.addStretch()
+        footer.addWidget(self.refresh_button)
+        layout.addLayout(footer)
         self.setMinimumWidth(260)
 
     # --- inputs ------------------------------------------------------------------------------
@@ -204,7 +192,8 @@ class StoryCheckPanel(QWidget):
                                     manuscript_paragraphs(self.document),
                                     time_label=lambda time: time_label(timeline, time),
                                     note_places=self.note_places())
-        self.status_label.setText("Checking…")
+        self._set_status("Checking…")
+        self.refresh_button.setEnabled(False)
         self._task = Task(steps, self)
         self._task.finished.connect(self._checked)
         self._task.start()
@@ -216,8 +205,10 @@ class StoryCheckPanel(QWidget):
     def _checked(self, analysis: Analysis) -> None:
         self.analysis = analysis
         count = len(analysis.warnings)
-        self.status_label.setText(f"{len(self.chapter_titles())} chapters on “{self.timeline.name}”: "
-                                  f"{count} {'warning' if count == 1 else 'warnings'}")
+        chapters = len(self.chapter_titles())
+        self.refresh_button.setEnabled(True)
+        self._set_status(f"{chapters} {'chapter' if chapters == 1 else 'chapters'} on “{self.timeline.name}”: "
+                         f"{count} {'warning' if count == 1 else 'warnings'}")
         self.tabs.setTabText(WARNINGS, f"Warnings ({count})" if count else "Warnings")
         self._fill_people()
         self.show_chapter()
@@ -231,6 +222,10 @@ class StoryCheckPanel(QWidget):
             self.warnings_list.addItem(item)
         if not analysis.warnings:
             self.warnings_list.addItem(self._quiet_item("Nothing found."))
+
+    def _set_status(self, text: str) -> None:
+        self.status_text = text
+        self.status_changed.emit(text)
 
     # --- showing --------------------------------------------------------------------------------
 

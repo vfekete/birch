@@ -158,6 +158,7 @@ class TimelineView(QWidget):
     """`changed` means the story's data was edited here."""
 
     changed = Signal()
+    variant_changed = Signal()  # another variant is shown (not an edit)
     open_requested = Signal(str)
     chapter_activated = Signal(int)
     message = Signal(str)
@@ -344,6 +345,7 @@ class TimelineView(QWidget):
     def select_variant(self, timeline: Timeline) -> None:
         self.story.document_settings[VARIANT_SETTING] = timeline.id
         self.show_current(fit=True)
+        self.variant_changed.emit()
 
     def show_current(self, fit: bool = False) -> None:
         timeline = self.timeline

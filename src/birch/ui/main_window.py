@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from PySide6.QtCore import QLocale, Qt, QTime, QTimer
-from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QKeySequence
+from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QColor, QKeySequence, QPalette
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -31,7 +31,9 @@ from birch.ui.boards.events_board import EventsBoard
 from birch.ui.boards.inspirations_board import InspirationsBoard
 from birch.ui.boards.places_board import PlacesBoard
 from birch.ui.timeline_view import TimelineView
+from birch.model.story import Story
 from birch.ui.editor.chapters_view import ChaptersView
+from birch.ui.editor.story_check import current_timeline
 from birch.ui.editor.pages import PAGE_FORMAT_SETTING, PAGE_FORMATS, page_format
 from birch.storage.birch_file import FILE_EXTENSION, BirchFileError
 from birch.settings import THEME_DARK, THEME_LIGHT, THEME_SYSTEM, Settings
@@ -68,6 +70,37 @@ SECTIONS = (
 )
 
 
+def plural(count: int, word: str, words: str = "") -> str:
+    return f"{QLocale().toString(count)} {word if count == 1 else words or word + 's'}"
+
+
+def section_status(key: str, story: Story) -> str:
+    """One line about a board's contents, for the status bar."""
+    if key == "characters":
+        return f"{plural(len(story.characters), 'character')} · {plural(len(story.relationships), 'relationship')}"
+    if key == "places":
+        return plural(len(story.places), "place")
+    if key == "events":
+        timed = {node.event_id for timeline in story.timelines for node in timeline.nodes}
+        on_timeline = sum(1 for event in story.events if event.id in timed)
+        untold = sum(1 for event in story.events if not event.chapters)
+        text = plural(len(story.events), "event")
+        if story.events:
+            text += f" · {on_timeline} on the timeline · {untold} told in no chapter"
+        return text
+    if key == "timeline":
+        timeline = current_timeline(story)
+        lanes = len({node.lane for node in timeline.nodes})
+        variants = f" (1 of {len(story.timelines)} variants)" if len(story.timelines) > 1 else ""
+        return (f"“{timeline.name}”{variants} · {plural(len(timeline.nodes), 'box', 'boxes')} on "
+                f"{plural(lanes, 'lane')} · {plural(len(timeline.edges), 'link')} · in {timeline.unit}s")
+    if key == "inspirations":
+        promoted = sum(1 for item in story.inspirations if item.promoted_to)
+        text = plural(len(story.inspirations), "inspiration")
+        return f"{text} · {promoted} turned into story" if promoted else text
+    return ""
+
+
 class MainWindow(QMainWindow):
     def __init__(self, settings: Settings, document: StoryDocument | None = None,
                  parent: QWidget | None = None) -> None:
@@ -98,17 +131,21 @@ class MainWindow(QMainWindow):
 
         self._create_menus()
         self.section_list.setCurrentRow(0)
-        self.statusBar().showMessage(f"{APP_NAME} {__version__}")
-        self.read_only_label = QLabel("<b>Read-only</b>")
+        # Sections, left to right: what the current view is about (hidden while a message shows),
+        # then read-only, spelling language (Chapters only), pages and words of the whole story.
+        self.context_label = self._status_segment(first=True)
+        self.statusBar().addWidget(self.context_label, 1)
+        self.chapters_view.status_changed.connect(self._chapters_status_changed)
+        self.read_only_label = self._status_segment("<b>Read-only</b>")
         self.read_only_label.setToolTip("File → Read-only to edit; Save As makes an editable copy")
         self.read_only_label.hide()
         self.statusBar().addPermanentWidget(self.read_only_label)
-        self.spelling_label = QLabel()
+        self.spelling_label = self._status_segment()
         self.statusBar().addPermanentWidget(self.spelling_label)
-        self.chapters_view.spelling.status_changed.connect(self.spelling_label.setText)
-        self.page_count_label = QLabel()
+        self.chapters_view.spelling.status_changed.connect(self._show_spelling)
+        self.page_count_label = self._status_segment()
         self.statusBar().addPermanentWidget(self.page_count_label)
-        self.word_count_label = QLabel()
+        self.word_count_label = self._status_segment()
         self.statusBar().addPermanentWidget(self.word_count_label)
         self.chapters_view.word_count_changed.connect(self._show_word_count)
         self.chapters_view.page_count_changed.connect(self._show_page_count)
@@ -135,6 +172,40 @@ class MainWindow(QMainWindow):
         self.section_list.setStyleSheet(
             f"QListWidget::item {{ padding: 6px {SECTION_LIST_SIDE_PADDING}px; }}"
         )
+        palette = QApplication.palette()
+        text, window = palette.color(QPalette.ColorRole.WindowText), palette.color(QPalette.ColorRole.Window)
+        line = QColor(*(round(0.3 * a + 0.7 * b) for a, b in zip(text.getRgb()[:3], window.getRgb()[:3])))
+        self.statusBar().setStyleSheet(
+            "QStatusBar::item { border: none; }"
+            # A border on one side only shows once the whole border has a style (see [14]).
+            f"QStatusBar QLabel {{ padding: 0 8px; border: 0 solid {line.name()}; border-left-width: 1px; }}"
+            "QStatusBar QLabel[first=\"true\"] { border-left: none; padding-left: 2px; }"
+        )
+
+    def _status_segment(self, text: str = "", first: bool = False) -> QLabel:
+        label = QLabel(text)
+        label.setProperty("first", first)
+        return label
+
+    def _update_status(self) -> None:
+        """The status bar's first section follows the view on screen."""
+        widget = self.section_stack.currentWidget()
+        in_chapters = widget is self.chapters_view
+        if in_chapters:
+            text = self.chapters_view.status_text()
+            self.context_label.setToolTip(
+                self.chapters_view.story_check.refresh_button.toolTip()
+                if self.chapters_view.left_tabs.currentWidget() is self.chapters_view.story_check else "")
+        else:
+            key = SECTIONS[self.section_stack.currentIndex()].key
+            text = section_status(key, self.document.story)
+            self.context_label.setToolTip("")
+        self.context_label.setText(text)
+        self.spelling_label.setVisible(in_chapters and bool(self.spelling_label.text()))
+
+    def _chapters_status_changed(self, _text: str) -> None:
+        if self.section_stack.currentWidget() is self.chapters_view:
+            self._update_status()
 
     def section_list_width(self) -> int:
         """Longest section title + padding on both sides."""
@@ -176,6 +247,8 @@ class MainWindow(QMainWindow):
             self.timeline_view = TimelineView()
             self.timeline_view.chapter_titles = self.chapter_titles
             self.timeline_view.changed.connect(self._board_changed)
+            self.timeline_view.variant_changed.connect(lambda: self.chapters_view.story_check.mark_outdated())
+            self.timeline_view.variant_changed.connect(lambda: self._update_status())
             self.timeline_view.open_requested.connect(self.open_entity)
             self.timeline_view.chapter_activated.connect(self.go_to_chapter)
             self.timeline_view.message.connect(lambda text: self.statusBar().showMessage(text, 5000))
@@ -189,6 +262,8 @@ class MainWindow(QMainWindow):
             widget.refresh()  # other boards may have added places or renamed characters
         # The manuscript's actions (Ctrl+B, Ctrl+V, …) mustn't act on a hidden editor.
         self.chapter_actions.setEnabled(self.section_stack.currentWidget() is self.chapters_view)
+        if hasattr(self, "context_label"):  # the first section is shown while the window is built
+            self._update_status()
 
     def show_section(self, key: str) -> None:
         self.section_list.setCurrentRow(next(index for index, item in enumerate(SECTIONS) if item.key == key))
@@ -339,6 +414,7 @@ class MainWindow(QMainWindow):
         # Loading a story into the boards emits nothing, so every signal here is a user's edit.
         self.document.set_modified(True)
         self.chapters_view.story_check.mark_outdated()
+        self._update_status()
 
     def _editor_modification_changed(self, modified: bool) -> None:
         if modified and not self._loading_story:
@@ -371,12 +447,17 @@ class MainWindow(QMainWindow):
         self.chapters_view.spelling.set_language(code if isinstance(code, str) else "")
         self.manuscript_editor.document().setModified(False)
         self._loading_story = False
+        self._update_status()
 
     def _story_load_cancelled(self) -> None:
         self._loading_story = False
         name = self.document.display_name
         self.document.new()
         self.statusBar().showMessage(f"Opening {name} was cancelled", 5000)
+
+    def _show_spelling(self, text: str) -> None:
+        self.spelling_label.setText(text)
+        self.spelling_label.setVisible(bool(text) and self.section_stack.currentWidget() is self.chapters_view)
 
     def _show_word_count(self, words: int) -> None:
         if words < 0:
