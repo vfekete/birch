@@ -2,6 +2,339 @@
 
 Follows [semantic versioning](https://semver.org).
 
+## 1.2.0 — Galleries
+- Characters, places and inspirations have a gallery: several pictures,
+  each with a caption (in disguise, as a child, at night, …).
+  - Add pictures… (several at once) or drop image files on the gallery;
+    they're kept at up to 1600 px, so they're worth looking at.
+  - Click a thumbnail to edit its caption; ◀ ▶ reorder, ✕ (or Delete)
+    removes, “Use as card picture” puts it on the card.
+  - Double-click (or View) shows it large, with Previous / Next (← →).
+  - Turning an inspiration into a character or place takes its gallery
+    along. In read-only mode the gallery can be looked at, not changed.
+- A picture can be both the card picture and in the gallery (stored once);
+  pictures nothing shows any more are left out when the story is saved.
+
+## 1.1.0 — Notes on passages, read-only
+- Notes on the manuscript: select some text, then Edit → Add note
+  (Ctrl+Alt+M) or right-click → Add note; without a selection the note is
+  on the word under the cursor (or the one right-clicked).
+  - Every note has its own colour. A small dot in that colour marks where
+    its passage starts (several notes on the same words get dots side by
+    side); the text itself keeps its background. Hovering a dot underlines
+    the whole passage with a dashed line in the note's colour (only while
+    the mouse is on it); clicking the dot opens the note.
+  - A Notes tab beside Chapters lists every note in text order with its
+    chapter and words; the note has a title, your text, links to
+    characters, places, events and inspirations, Go to passage and Delete.
+  - Putting the cursor in a noted passage shows its note; right-click it →
+    Open note.
+  - Notes stay on their words while you write before or inside them, and
+    move with their chapter when chapters are moved, duplicated (the note
+    stays with the original), cut and pasted, or deleted and brought back
+    with Undo. Cut and paste of text carries its notes along; copy and paste
+    doesn't move them. They are saved with the story (not inside the
+    manuscript text, so exports don't change).
+  - The Notes tab: each note with its colour dot, title and the start of its
+    passage; a filter (title, text, passage, linked names), the Delete key
+    (asks first when the note has a title or text), and a tooltip with the
+    note's text and links. A note whose passage was removed says so, and
+    its Go to passage is off.
+  - Story check → Chapter: the notes in this chapter; double-click opens one.
+  - “Check in the Story check”: a ticked note with two or more characters
+    warns when they haven't met by that chapter's story time (“Anna and Ben
+    should know each other by now…”); a ticked note without characters is
+    listed as a reminder until you untick it.
+- Read-only: File → Open read-only…, or tick File → Read-only for the open
+  story. Nothing can be changed (text, chapters, formatting, notes, boards,
+  graphs, timeline), Save and autosave are off and the file is never
+  written; “Read-only” shows in the title and the status bar. Save As
+  makes an editable copy. Everything can still be read, searched, copied,
+  exported and checked.
+- The Story check's first tab is now called “Chapter”.
+- Controls that can't do anything at the moment are off: Zoom in/out at
+  the limits and Reset zoom at 100 %, the timeline's Fit (no boxes), −/+
+  (zoom limits) and Compare with (one variant), Arrange and Fit on an empty
+  relationships graph, Fit on an empty chapters graph, and the Story
+  check's character pickers without characters.
+
+## 1.0.0 — Polish
+- Help → Keyboard shortcuts (F1): every shortcut from the menus and every
+  mouse gesture (graphs, timeline, boards), with a filter. A test makes
+  sure no two actions share a shortcut.
+- Performance pass on a 3.6-million-word manuscript; the longest pause of
+  the window for everyday actions is now about 0.15 s (opening, page
+  view), except Save (about 0.4 s for the whole text).
+  - Typing right after the text width changed (window resized, panel
+    opened) used to freeze the window for up to 2 s while the text was
+    laid out again; the keys now wait and are typed as soon as it's done.
+  - The Story check is now a tab beside the chapter list, so opening it no
+    longer changes the width of the text (which re-wrapped everything).
+- Anything selected now gets a highlighted background, not just a border:
+  cards, characters in the relationships graph, timeline boxes (filled
+  with the highlight colour), chapters and events in the chapters graph,
+  and the labels of selected lines.
+- Timeline: changing “Time in” (days, years, …) keeps every box on its
+  date and converts the numbers. It used to reinterpret them, so day 109
+  (19 August 1893) became year 109 (2001). A selected box is scrolled
+  clear of the lane names.
+- README: what Birch does and how to try it with the Dracula story.
+- Packaging checked on a clean home folder.
+
+## 0.10.0 — Story check
+- Story check panel beside the manuscript (toolbar “Story check”, View
+  menu, Ctrl+Shift+K). Rule-based: no AI, nothing leaves the computer;
+  the “?” button explains the rules.
+  - This chapter: the characters and places it names (how often) and the
+    events linked to it, with the chapter's story time. Double-click to
+    open a card.
+  - Knows: what a character has been part of up to this chapter's story
+    time.
+  - Meetings: when two characters first meet (the earliest event or
+    timeline box that has both), and which chapter tells it.
+  - Warnings: two characters named together in a chapter before the
+    timeline lets them meet; events linked to a chapter title that no
+    longer exists; events marked used that no chapter tells; arrows that
+    go back in time. Double-click to go to the paragraph or open the event.
+  - Checked again two seconds after you stop typing, when the boards
+    change, and with Check again; on 3.6 million words it takes about a
+    second, in small steps, so typing never waits.
+- Names are found as whole words: the full name, distinctive parts of it
+  (“Harker”; a part two characters share is skipped) and “Also called”
+  names, a new field for characters and places (“the Count”,
+  “Mrs. Harker”). The longest match wins.
+- Right-click a character's or place's name in the text: Open card.
+
+## 0.9.0 — Timeline
+- Timeline section with two tabs: Timeline and Chapters.
+- Timeline: boxes placed in time (left to right) on lanes, with the time
+  axis pinned to the bottom of the view.
+  - Double-click empty space (or Add box) to add a box there; it takes the
+    first free lane, so boxes never cover each other.
+  - Dragging moves a box only up or down between lanes: its time span stays.
+    Change the time in the form beside the graph (from / to); if it would
+    then cover another box, it moves down a lane.
+  - Shift+drag from one box to another draws a “leads to” arrow, with an
+    optional label (double-click to type it). Arrows that go back in time
+    are red. Right-click a box for Edit / Open event card / Leads to /
+    Delete, right-click an arrow for Label / Delete.
+  - The form: title, time, linked event (Open its card, or make a New event
+    from the box), place, characters, notes.
+  - Time in hours, days, weeks, months or years; tick “from” and pick a
+    date to see calendar dates instead of “Day 3”. Ctrl+wheel or −/+ zoom
+    the time axis, Fit shows every box.
+- Lane names: a column at the left of the timeline names each lane (e.g.
+  one lane per character). Double-click a name to type it (Enter keeps it,
+  Escape doesn't); right-click for Name this lane / Insert a lane above /
+  Remove this lane (only when empty). Each variant has its own names.
+- The time axis spaces its labels by their width, so calendar dates don't
+  run into each other.
+- Variants: Duplicate, New, Delete, rename by typing in the Variant box.
+  Each variant has its own boxes, arrows and time unit. “Compare with”
+  shows where another variant differs as dashed outlines (grey: placed
+  elsewhere here, red: missing here).
+- Chapters tab: chapters in reading order on top, events in timeline order
+  below, a line for every chapter that tells an event. Crossing lines show
+  where the story is told out of order. Shift+drag between a chapter and
+  an event to link them, right-click a line to remove it, double-click a
+  chapter to go to it in the manuscript, double-click an event to open its
+  card.
+- Events are linked to chapters by title (also in the event's form:
+  Chapters). After renaming a chapter, its links show as a red “missing
+  chapter”; right-click it to link them to another chapter.
+- Every chapter starts on a new page: in page view and in PDF, ODT and
+  DOCX exports (Markdown has no pages). On paper the page break separates
+  the chapters, so the chapter delimiter (◆ ◆ ◆, …) is now drawn only in
+  the draft view and no longer written into exports.
+- The chapters graph runs top to bottom (chapters left, events right), so
+  long books stay readable; Fit and Ctrl+wheel zoom it.
+- Test stories in `tests/mock-data`: Bram Stoker's *Dracula* split into
+  chapters, characters, places, 154 dated events and a calendar timeline
+  (`scripts/make_dracula_story.py`), and a Lorem Ipsum story that uses
+  every part of Birch (`scripts/make_mock_story.py`).
+
+## 0.8.0 — Places, Events and Inspirations boards
+- Three new boards, each with cards, a filter and a form beside them, like
+  the Characters board.
+- Places: name, description, the little details, an optional picture and
+  the characters linked to the place (tick boxes). The form also lists who
+  was born there and which events happen there; click a name to open it.
+  Places typed as a character's birthplace or an event's place appear
+  here.
+- Events (ideas for “some time during the story”): title, when (free text,
+  e.g. “after the funeral”), place (pick or type a new one), characters
+  involved, notes, and “Used in the story”. Show all, only not used yet,
+  or only used events. The filter also finds the place and character
+  names.
+- Inspirations: title, tags (comma-separated; filter with “#tag” or the
+  word), a link with Open (in your browser or file viewer), notes and an
+  optional picture. “Turn into a character / place / event” makes a new one
+  from it (title, notes and link, and a copy of the picture) and opens it;
+  the inspiration stays and shows what it became.
+- Deleting a place or event removes it from the characters, events and
+  timeline entries that pointed at it (the question says how many).
+- Switching to a board shows edits made on the others (new places, renamed
+  characters).
+
+## 0.7.0 — Characters board
+- Characters section with two tabs: Cards and Relationships.
+- Cards: one card per character with picture (or coloured initials), name,
+  age, birth date and place, and the start of their nature. New character,
+  Delete (asks first; their relationships go too), Insert/Delete keys in
+  the card list, and a filter that searches names, nature and notes.
+- The form beside the cards: name, age, born, birthplace, nature, notes and
+  an optional picture (scaled to at most 600 px and kept inside the
+  `.birch` file). Age and date are free text, so “late twenties” or “the
+  winter of the flood” work too.
+- Birthplace: pick a place or type a new one; a new name is added to the
+  story's places (shown on the Places board in 0.8.0).
+- Relationships in the form: kind (friend, enemy, sibling, parent, mentor,
+  … or your own word), the other character, the direction (“Anna ↔ Ben”
+  both ways, “Anna → Ben”, “Ben → Anna”) and notes. One-way kinds such as
+  parent or mentor switch to one way on their own.
+- Relationships graph: characters as cards, relationships as labelled
+  lines, arrows when one-way, several relationships between the same two
+  side by side. Drag to move (positions are saved with the story),
+  Shift+drag from one character to another to connect them and type the
+  kind right there, double-click a label to rename it (Enter keeps it,
+  Escape doesn't), right-click a line for Both ways / Reverse / Delete,
+  right-click a character for Open card / Connect to, double-click a
+  character to open its card, wheel to zoom, drag the background to pan,
+  Arrange in a circle, Fit to window.
+- Board edits mark the story as changed and are saved with it; there is no
+  undo for them yet.
+- Outside the Chapters section, the manuscript's menu actions and shortcuts
+  (Ctrl+B, Ctrl+V, …) are off, so they can't change the hidden manuscript.
+
+## 0.6.0 — Spellcheck and translation
+- Spellchecking with a red wavy underline, in the draft view and in page
+  view. Tools → Spelling language: English (US, UK), Slovak, Czech,
+  German, French, Spanish, or Off. The language is saved with the story;
+  new stories start with the one picked last.
+- A missing dictionary is downloaded on request (asks first, a few MB,
+  from the LibreOffice dictionary collection) into Birch's own data
+  folder, with progress and Cancel.
+- Right-click a marked word: suggestions, each shown in the menu the
+  moment it's found (the right one usually comes first, within a second,
+  also in Slovak; finding all can take a few seconds), "Add to the
+  dictionary" (your personal word list, kept for all languages) and
+  "Ignore" (until Birch closes). Closing the menu stops the search.
+- Words in e-mail and web addresses aren't marked; curly apostrophes are
+  understood.
+- Only the paragraphs on screen are checked, a little at a time, so long
+  manuscripts stay responsive (tested with 3.6 million words in Slovak).
+- Translate selection (Edit menu, right-click, Ctrl+Shift+T): a window
+  with the translation, Copy and Replace selection, and the languages to
+  change. Uses MyMemory (free, no account) or your own LibreTranslate
+  server (Settings → Translate with, server address, API key, translate
+  into). Only the selected text is sent; the first time Birch says where
+  it goes and asks. Long selections are sent in pieces of at most 500
+  bytes (MyMemory's limit). The free MyMemory limit is about 5,000
+  characters a day; Birch says when it's used up.
+- Status bar: the spelling language; "1 page" / "1 word" in singular.
+- New text is always typed in the paragraph style shown in the toolbar:
+  normal text stays normal (also after Select all, Delete starting in a
+  chapter heading, which used to type large and bold), heading text stays
+  heading-sized. Bold, italic and underline chosen on purpose carry on.
+- Opening a long story pauses the window less (at most about 0.2 s with
+  3.6 million words, also in page view).
+- New dependency: `spylls`.
+
+## 0.5.0 — Page layout
+- Page view (View → Page view, toolbar "Page view", Ctrl+Shift+P): the
+  manuscript on A4 pages (Letter in US locales) with 25 mm margins, gaps
+  between pages and page numbers. The draft view (one endless column) is
+  still the default. Remembered between sessions.
+- Pages break where the PDF export breaks them (the text is laid out with
+  print metrics), and zooming only scales the pages: a page holds the same
+  text at every zoom.
+- Zoomed out in page view, as many pages as fit are shown side by side;
+  you can keep writing there (click, Shift+click or drag to select,
+  double-click selects a word; typing, shortcuts and undo as usual).
+  Settings → Zoomed out can turn this off ("One column of pages").
+- Settings → Scrolling: smooth (default) or page by page. Page by page
+  makes one wheel notch or PgUp/PgDn jump to the next page (a row of pages
+  when side by side; a screenful in the draft view), with the cursor
+  keeping its place on the screen.
+- Status bar: the number of pages in page view ("about …" while still
+  counting), and word and page counts with the thousands separator of
+  your language (1,234,567 / 1 234 567 / 1'234'567).
+- Long manuscripts (tested with 3.6 million words) stay responsive:
+  opening, re-laying out after zoom or a window resize, switching views,
+  counting words and pages all work in small steps in the background. A
+  progress window with Cancel appears when something takes longer than a
+  moment. Cancelling an opening story leaves an empty new story.
+- Exports run in a separate process with a progress window and Cancel;
+  the window stays usable meanwhile.
+- PDF export of very long manuscripts no longer ends in blank pages (it is
+  printed in parts of a few hundred pages, with a page break between
+  parts). Chapter headings in exports now have the same size as in the
+  editor.
+- Zoom now goes down to 25 %. When the cursor is on screen, zooming and
+  switching views keep it on screen.
+- A chapter that starts on a new page gets no delimiter ornament above it.
+- Switching views, zooming, changing the font or resizing the window no
+  longer marks the story as changed (and leaves nothing to undo).
+- Known limit: Qt can't show a single document taller than about 8.4
+  million pixels. A manuscript of several million words in the draft view
+  at a high zoom or in a narrow window hits it; Birch then says so in the
+  status bar.
+
+## 0.4.0 — Export
+- File → Export: PDF, OpenDocument text (`.odt`), Word document (`.docx`)
+  and Markdown. Only the manuscript is exported; the story file itself is
+  not changed or saved.
+- Chapter delimiters from Settings are written between chapters as centred
+  text (the line style as `———`); scene breaks get some space around them.
+- Headings stay headings (Word/LibreOffice outline, Markdown `#`), with
+  bold, italic, underline, centred paragraphs and line breaks kept. The
+  font is the editor font from Settings, without the zoom.
+- PDF: A4 (Letter in US locales), 25 mm margins, page numbers, the story
+  title in the document properties.
+- The export dialog suggests the story's name and remembers the last
+  export folder.
+- New dependency: `python-docx`.
+
+## 0.3.0 — Chapter editor
+- Rich-text manuscript editor with a toolbar and Edit / Format menus: undo,
+  redo, cut, copy, paste, duplicate, delete, select all; bold, italic,
+  underline; paragraph styles (normal text, chapter heading, heading 2
+  and 3). Pictures are dropped when pasting.
+- Chapters: every "Chapter heading" starts one. New chapter inserts
+  "Chapter N" with a paragraph to type in.
+- Chapter list: click to jump; reorder by drag and drop or ▲ ▼; duplicate,
+  delete, and cut, copy or paste whole chapters (right-click). Each is one
+  undo step. The tooltip shows the chapter's word count.
+- Chapter delimiter drawn between chapters, chosen in Settings: three
+  diamonds, line, asterism, stars or none. Scene breaks are centred text
+  lines in the same style.
+- Context search (Ctrl+F): every hit listed with its chapter and the
+  surrounding text; click to jump. Match case, whole words, Replace and
+  Replace all (Ctrl+H).
+- Minimap next to the editor: click to jump, drag the highlighted box to
+  scroll.
+- Zoom (Ctrl+wheel, Ctrl+plus, Ctrl+minus, Ctrl+0), 50–300 %, remembered per
+  story. Word count in the status bar.
+
+Shortcuts: Ctrl+Shift+Enter new chapter · Ctrl+Alt+Enter scene break ·
+Ctrl+Alt+0/1/2/3 normal text / chapter heading / heading 2 / heading 3 ·
+Ctrl+B/I/U · Ctrl+D duplicate · Esc clears the selection or closes search.
+
+## 0.2.0 — Story file
+- Stories are saved as one `.birch` file (a ZIP of JSON and HTML, see
+  `docs/file-format.md`). Saving is atomic, and the previous version is
+  kept as `.birch.bak`.
+- File menu: New, Open, Open Recent (last 10, with Clear list), Save,
+  Save As. Opening a file from the command line: `./run.sh story.birch`.
+- Asks to save unsaved changes before New, Open or closing. The title bar
+  shows the file name with a `*` while there are unsaved changes.
+- Autosave (Settings): on by default, every 2 minutes, only for stories
+  that were saved at least once.
+- The cursor position is remembered per story.
+- Data model for characters, places, events, inspirations, relationships
+  and timelines (their boards come in later versions).
+- Clear error messages for damaged, incomplete or newer-version files.
+
 ## 0.1.0 — Foundation
 - Main window with sections: Chapters, Characters, Places, Events, Timeline,
   Inspirations (placeholders, plus a plain draft editor for Chapters).

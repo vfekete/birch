@@ -51,6 +51,20 @@ LIGHT_COLORS = {
 DISABLED_TEXT = {THEME_DARK: "#6a6a74", THEME_LIGHT: "#a0a0a8"}
 
 
+SELECTED_TINT = 0.35  # how much of the highlight colour a selected card's background gets
+
+
+def blend(base: QColor, other: QColor, amount: float) -> QColor:
+    return QColor.fromRgbF(*(base_part + (other_part - base_part) * amount for base_part, other_part in
+                             zip(base.getRgbF()[:3], other.getRgbF()[:3])))
+
+
+def selected_fill(palette: QPalette, base: QColor | None = None) -> QColor:
+    """Background of a selected card or box: clearly tinted, so a selection isn't just a border."""
+    base = base if base is not None else palette.color(QPalette.ColorRole.Base)
+    return blend(base, palette.color(QPalette.ColorRole.Highlight), SELECTED_TINT)
+
+
 def build_palette(theme: str) -> QPalette:
     colors = NIGHT_COLORS if theme == THEME_DARK else LIGHT_COLORS
     palette = QPalette()

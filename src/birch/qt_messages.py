@@ -14,6 +14,7 @@ from birch.splash_client import DEBUG_ENV
 
 HARMLESS_MESSAGES = (
     "QWaylandTextInputv3::disableSurface",
+    "QWaylandTextInputv3::enableSurface",
     "supports grabbing the mouse only for popup windows",
     "Failed to register with host portal",
 )

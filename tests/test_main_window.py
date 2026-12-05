@@ -2,7 +2,7 @@ from PySide6.QtGui import QFont, QPalette
 from PySide6.QtWidgets import QApplication
 
 from birch.settings import THEME_DARK, THEME_LIGHT, THEME_SYSTEM
-from birch.ui.main_window import SECTIONS, MainWindow, PlaceholderView
+from birch.ui.main_window import SECTIONS, MainWindow
 from birch.ui.settings_dialog import SettingsDialog
 from birch.ui.theme import LIGHT_COLORS, NIGHT_COLORS
 
@@ -24,8 +24,10 @@ def test_every_section_has_a_view(qtbot, settings):
     for row in range(len(SECTIONS)):
         window.section_list.setCurrentRow(row)
         assert window.section_stack.currentIndex() == row
-    assert window.section_stack.widget(0) is window.manuscript_editor
-    assert isinstance(window.section_stack.widget(1), PlaceholderView)
+    assert window.section_stack.widget(0) is window.chapters_view
+    assert window.chapters_view.editor is window.manuscript_editor
+    assert window.section_stack.widget(1) is window.characters_view
+    assert window.section_stack.widget(4) is window.timeline_view
 
 
 def test_section_list_fits_longest_title(qtbot, settings):

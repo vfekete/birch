@@ -127,3 +127,221 @@ The art has a black sticker-style outline, so:
 
 By default it works at 512 px. It works at full resolution when a larger
 output is requested (about 2 s for 1254 px).
+
+## src/birch/ui/editor/chapters.py
+
+### [7] Why chapter operations rewrite every chapter
+
+A chapter is the text from one Heading 1 block up to the next. Moving,
+duplicating, deleting or pasting chapters is done by:
+
+1. Taking every chapter as a text fragment plus its heading's block format.
+2. Changing that Python list.
+3. Replacing the whole span from the first heading to the end of the
+   document with the new list, inside one `beginEditBlock`/`endEditBlock`.
+
+This makes each operation a single undo step. Text before the first
+chapter is never touched.
+
+Two Qt details forced this design (both found by experiment):
+
+- A fragment selected from the start of a block doesn't carry that block's
+  format. A chapter moved as a plain fragment came back as a normal
+  paragraph instead of a heading, so `write_chapters` stores and reapplies
+  the heading's `QTextBlockFormat`. Character formats (bold, size) do
+  survive inside the fragment.
+- Moving one chapter by deleting and reinserting its range breaks at the
+  document edges: the last chapter has no trailing paragraph separator,
+  and the first may start at position 0. Rewriting the whole span avoids
+  all those special cases.
+
+Cost: about 65 ms for a 100,000-word manuscript with 30 chapters, measured
+offscreen.
+
+## src/birch/export/prepare.py, src/birch/export/writers.py
+
+### [8] Why the export copy gets explicit heading sizes and the ODT a post-pass
+
+The editor sizes headings with `QTextFormat.FontSizeAdjustment` (relative
+to the base font, so zoom scales them). Qt's ODF writer
+(`QTextDocumentWriter`, format `odf`) ignores that property, and it writes
+every block as a plain `text:p`, heading or not. Found by experiment with
+PySide6 6.12: an exported chapter heading came out as a bold paragraph in
+body-text size, and LibreOffice's Navigator listed no headings.
+
+So the export works on a copy of the document:
+
+- Heading fragments get a real point size (`HEADING_SCALE` × the base
+  font from Settings). The PDF, ODT and DOCX writers then all agree.
+- After Qt writes the ODT, `content.xml` is rewritten: the n-th `text:p`
+  belongs to the n-th block of the document (lists and table cells too),
+  so heading blocks become `text:h` with `text:outline-level`. If the
+  counts ever differ, the file is kept as Qt wrote it: correct text, just
+  no outline.
+- The ZIP is rewritten entry by entry with each entry's original
+  `ZipInfo`, which keeps `mimetype` first and uncompressed, as ODF
+  requires.
+
+## src/birch/ui/editor/pages.py
+
+### [9] Why the page view paginates by itself
+
+The first page view (v0.5.0 as first delivered) let Qt paginate the
+document (`QTextDocument.setPageSize(w, h)`). On a long manuscript every
+keystroke then lagged: in paginated mode Qt's layout re-flows every page
+after the edit and re-wraps each block that crosses a page edge (read in
+`QTextDocumentLayoutPrivate::layoutBlock`). Measured with 3.6 million
+words: 160-370 ms per key, growing with the text after the cursor. Zooming
+also changed the font and the page together, and rounding made pages hold
+different text at different zooms.
+
+Now:
+
+- The document is never paginated. In page view it's one continuous column
+  as wide as a page's text area, laid out with the unzoomed font. Edits
+  cost what they cost in the draft view (Qt only shifts the blocks below).
+- `Paginator` cuts that column into pages at line tops: a block that
+  doesn't reach the page bottom is skipped without looking at its lines,
+  so all 9,000 pages of the test manuscript take 0.16 s. Breaks are
+  computed only as far as the screen needs; the rest in 8 ms steps in the
+  background. An edit drops the breaks from the page holding the edited
+  block on (text above it didn't move). Qt sends `contentsChange` before
+  it updates the layout, so the paginator only notes the position there
+  and recomputes later.
+- The page view draws each page's slice of the column with the painter
+  scaled by the zoom. Zooming never re-lays out anything.
+- The column is laid out against a 300 dpi paint device
+  (`QAbstractTextDocumentLayout.setPaintDevice`), so line breaks use
+  print metrics: at screen resolution hinted metrics made lines about 7 %
+  shorter and taller, and the page view showed 16 % more pages than the
+  PDF. At 300 dpi a 126-page test manuscript gives 126 pages in both. Only
+  a manuscript too long for 300 dpi (see [12]) falls back to the screen's
+  resolution.
+- Fonts drawn this way have sub-pixel antialiasing turned off: scaled, it
+  gives coloured fringes.
+
+## src/birch/ui/editor/page_view.py
+
+### [10] Why the page view forwards keys to a hidden editor
+
+`QTextEdit` can only show one column of continuous text. Pages need a
+custom view, but writing a second text editor (cursor movement, input
+methods, undo grouping, clipboard, formats) would duplicate what Qt
+already does.
+
+So the page view only draws: it paints each page of the editor's own
+document with `QAbstractTextDocumentLayout.draw`, translated to the page's
+place and clipped to the page. All editing still happens in the
+`ManuscriptEditor`, which stays in a `QStackedWidget` behind the page view:
+
+- key, shortcut-override and input-method events are sent to the editor;
+  it moves its cursor, edits the document and records undo as usual;
+- mouse positions are mapped to a page, then to a document point, then to
+  a position with `hitTest`, and set as the editor's cursor;
+- the view repaints on `contentsChanged`, `cursorPositionChanged` and
+  `selectionChanged`, and draws the caret and selection itself.
+
+The hidden editor must not handle resizes in page view: `QTextEdit`'s
+`resizeEvent` calls `relayoutDocument()`, which restarts the whole layout
+and lays it out down to the editor's (hidden, possibly deep) scroll
+position in one go.
+
+Not supported in the page view: dragging selected text to move it, and
+text being composed by an input method appears only when committed.
+
+## src/birch/ui/tasks.py, src/birch/ui/editor/loading.py, src/birch/export/process.py
+
+### [11] Long work without freezing the window
+
+Measured on a 3.6-million-word manuscript, everything that touched the
+whole text froze the window: parsing it (`setHtml`, 1.3 s), laying it out
+(2.6 s), counting words after every keystroke (0.5 s), restoring the
+cursor at the end (it forces the layout of all text above). Together the
+window manager offered to kill Birch while a story opened.
+
+Threads don't help here: the document belongs to the UI thread, and
+PySide keeps Python's GIL during calls like `setHtml()` and `toHtml()` (a
+`QTimer` on the UI thread stopped for the whole 1.3 s of a `setHtml()` in
+a `QThread`). So:
+
+- `Task` runs a generator in slices of about 25 ms per event-loop turn. A
+  task that finishes within its first slice is simply synchronous (small
+  stories, tests); a longer one shows the `Waiter`, a window-modal
+  progress dialog with Cancel, after 400 ms.
+- Loading parses the HTML in chunks of whole paragraphs (Qt's `toHtml()`
+  writes one paragraph per line) into scratch documents and appends them,
+  then lays the text out in steps of 100,000 characters up to the saved
+  cursor. Verified to give the same document as `setHtml()`; lists and
+  tables don't survive this, so such manuscripts load in one go.
+- Anything that changes the layout (zoom in the draft view, switching
+  views, font, window width) first remembers the place on screen and
+  scrolls to the top, because `QTextEdit` lays out everything down to its
+  scroll position at once when the layout changes. Then it lays the text
+  out in slices up to the place and goes back there; the rest is laid out
+  in the background.
+- Chapters are tracked edit by edit (`ChapterIndex`); word counts run as
+  a task a moment after typing stops.
+- Exports run in a separate Birch process (`--export-worker`): Qt's PDF and
+  ODT writers are single calls, so only another process keeps the window
+  responsive. Cancel kills it.
+
+## src/birch/export/pdf_writer.py, src/birch/ui/editor/pages.py
+
+### [12] Qt's layout stops at 8,388,608 pixels
+
+Found with the 3.6-million-word test manuscript: Qt can't place text
+lower than 2^23 = 8,388,608 units in one document. Beyond that,
+positions break (the last block's top came back as 0), and a printed PDF
+simply ends in blank pages: at 1200 dpi after 660 pages, at 300 dpi
+after 2,637, at 96 dpi after 8,241, always about 8.7 million printer dots.
+
+- The PDF is printed page by page, like `QTextDocument.print()` does it
+  internally, but in parts: a manuscript over about 600,000 characters
+  (at 12 pt) is split, preferably where a chapter starts, and each part is
+  laid out on its own. Between parts there is a page break. A normal novel
+  is a single part.
+- The page view uses 300 dpi only when the whole manuscript fits under the
+  limit at that resolution (estimated from its length), else the screen's.
+- The draft view can't avoid it: a manuscript of millions of words at a
+  high zoom or in a narrow window is taller than the limit. Birch says so
+  in the status bar instead of drawing the end in the wrong place.
+  Showing such texts completely would need one document per chapter.
+
+## src/birch/ui/editor/spelling.py, src/birch/services/spellcheck.py
+
+### [13] Spellchecking that never blocks typing
+
+spylls (pure-Python Hunspell) measured on this machine: the Slovak
+dictionary takes 1.4 s to load, a lookup up to 0.8 ms, suggestions about
+1.5 s per word; English is roughly ten times faster. Checking a whole
+manuscript of millions of words would take many minutes, so:
+
+- Only what is painted gets checked. The draft editor and the page view
+  ask `Spelling.spans(paragraph text)` while painting; an unknown paragraph
+  is queued and checked in 15 ms slices, then the views repaint. Results
+  are cached by paragraph text (and per word), so an edit just makes a new
+  text, and scrolling back costs nothing.
+- The underlines are painted over the text, not set as formats: Qt's
+  `QSyntaxHighlighter` re-highlights every paragraph when it starts, and
+  formats would change the document's layout.
+- Loading a dictionary and finding suggestions run in Python threads.
+  Unlike the Qt calls in [11], spylls is Python code, so a thread can
+  share the GIL. Three things were needed to make that true in practice
+  (each found by sampling the UI thread with `faulthandler` while opening
+  a 3.6-million-word story with the Slovak dictionary):
+  - *Convoy effect*: the UI thread gives up the GIL in every Qt call and
+    then waits up to the switch interval (5 ms) to get it back while the
+    loader runs. Thousands of short calls (the paginator asks Qt where
+    each paragraph is) added up to a 1 s freeze. spylls' line reader now
+    sleeps for 0 s every 200 lines, and the switch interval is 1 ms while
+    spylls works in a thread.
+  - *Garbage collection*: a dictionary is hundreds of thousands of objects;
+    every full collection walked them again (up to 170 ms, growing).
+    Collection is paused while a dictionary loads, and the loaded objects
+    are frozen (`gc.freeze()`); before loading another language they are
+    unfrozen so the old one can be freed.
+  - `emit` from a thread whose receiver was deleted (window closed during
+    a suggestion) raises; it's caught, since nobody needs the answer.
+- Measuring this, note that `QTest.qWait()` keeps the GIL: a Python
+  thread makes no progress inside it. The application's own event loop,
+  `QEventLoop.exec()` and `QMenu.exec()` release it.

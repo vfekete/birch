@@ -1,0 +1,909 @@
+"""The Chapters section: toolbar, chapter list + search on the left, draft editor or page view, minimap."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QPointF, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QKeyEvent, QKeySequence, QTextCursor, QTextDocument
+from PySide6.QtWidgets import (
+    QApplication,
+    QTabWidget,
+    QComboBox,
+    QHBoxLayout,
+    QMenu,
+    QSplitter,
+    QStackedWidget,
+    QToolBar,
+    QVBoxLayout,
+    QWidget,
+)
+
+from birch.ui.editor import chapters
+from birch.ui.editor.chapter_index import ChapterIndex, count_words, word_count_steps
+from birch.ui.editor.chapter_panel import ChapterPanel
+from birch.ui.editor.loading import load_steps, loading_plan
+from birch.ui.editor.manuscript_editor import ZOOM_MAX, ZOOM_MIN, ManuscriptEditor
+from birch.ui.editor.minimap import EditorSource, Minimap, PageViewSource
+from birch.ui.editor.ornaments import DEFAULT_DELIMITER_STYLE
+from birch.ui.editor.page_view import PageView
+from birch.ui.editor.pages import QT_LAYOUT_LIMIT, frame_inset, layout_device, layout_dpi_for, page_geometry
+from birch.services.consistency import mention_at
+from birch.ui.editor.search_panel import SearchPanel
+from birch.ui.editor.note_marks import NoteMarks
+from birch.ui.editor.notes_panel import NotesPanel
+from birch.ui.editor.story_check import StoryCheckPanel
+from birch.ui.editor.spelling import Spelling
+from birch.ui.tasks import Steps, Task, run_with_waiter
+
+__all__ = ["ChaptersView", "count_words"]
+
+WORD_COUNT_DELAY_MS = 500
+LAYOUT_STEP_CHARS = 100_000
+PENDING_SCROLL_MS = 1000
+LOAD_SHARE_CHUNKED = 900  # of 1000: reading in chunks, layout included
+LOAD_SHARE_IN_ONE_GO = 300  # of 1000: one setHtml() call; laying out follows
+PARAGRAPH_STYLES = (("Normal text", 0), ("Chapter heading", 1), ("Heading 2", 2), ("Heading 3", 3))
+
+
+def layout_steps(document: QTextDocument, until: int) -> Steps:
+    """Makes Qt lay the document out up to position until, a slice at a time (it would do it in one go
+    the moment something asks where a later line is)."""
+    layout = document.documentLayout()
+    until = min(until, document.characterCount() - 1)
+    position = 0
+    while position < until:
+        position = min(until, position + LAYOUT_STEP_CHARS)
+        layout.blockBoundingRect(document.findBlock(position))
+        yield (position, until)
+
+
+class ChaptersView(QWidget):
+    word_count_changed = Signal(int)
+    page_count_changed = Signal(int, bool)  # pages, final (False while still counting)
+    page_view_toggled = Signal(bool)  # the window stores it in Settings
+    translate_requested = Signal()  # the window asks about privacy and shows the result
+    message = Signal(str)
+    open_requested = Signal(str)  # a character, place or event to show on its board
+    notes_changed = Signal()  # a note was added, edited or deleted
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.read_only = False  # see set_read_only
+        self.editor = ManuscriptEditor()
+        self.document = self.editor.document()
+        self.delimiter_style = DEFAULT_DELIMITER_STYLE
+        self.chapter_index = ChapterIndex(self.document, self)
+        self.chapter_counts: list[int] = []  # words before chapter 1, then per chapter
+        self.chapter_panel = ChapterPanel()
+        self.search_panel = SearchPanel(self.document, self.chapter_index)
+        self.search_panel.hide()
+        self.page_view = PageView(self.editor, page_geometry(self.logicalDpiY()))
+        self._layout_device = None
+        self.page_view.zoom_requested.connect(self.zoom_by)
+        self.editor.zoom_requested.connect(self.zoom_by)
+        self._editor_source = EditorSource(self.editor, self)
+        self._page_source = PageViewSource(self.page_view, self)
+        self.minimap = Minimap(self._editor_source)
+        self.text_stack = QStackedWidget()  # the draft editor, or the page view
+        self.text_stack.addWidget(self.editor)
+        self.text_stack.addWidget(self.page_view)
+
+        self.actions: dict[str, QAction] = {}
+        self._create_actions()
+        self.toolbar = self._create_toolbar()
+
+        # The Story check shares the chapter list's column: opening it must not change the text's
+        # width, which would re-wrap the whole manuscript (seconds for a very long one).
+        self.story_check = StoryCheckPanel(self.document, lambda: list(self.chapter_index.titles))
+        self.story_check.note_places = self.note_places
+        self.note_marks = NoteMarks(self.document, self)
+        self.notes_panel = NotesPanel(self.note_marks, self.chapter_title_at, self.passage_text)
+        self.left_tabs = QTabWidget()
+        self.left_tabs.setDocumentMode(True)
+        self.left_tabs.addTab(self.chapter_panel, "Chapters")
+        self.left_tabs.addTab(self.notes_panel, "Notes")
+        self.left_tabs.addTab(self.story_check, "Story check")
+        self.left_tabs.currentChanged.connect(
+            lambda index: self.actions["story_check"].setChecked(self.left_tabs.widget(index) is self.story_check))
+        left = QSplitter(Qt.Orientation.Vertical)
+        left.addWidget(self.left_tabs)
+        left.addWidget(self.search_panel)
+        left.setChildrenCollapsible(False)
+
+        editor_area = QWidget()
+        editor_layout = QHBoxLayout(editor_area)
+        editor_layout.setContentsMargins(0, 0, 0, 0)
+        editor_layout.setSpacing(2)
+        editor_layout.addWidget(self.text_stack)
+        editor_layout.addWidget(self.minimap)
+
+        self.splitter = QSplitter()
+        self.splitter.addWidget(left)
+        self.splitter.addWidget(editor_area)
+        self.splitter.setStretchFactor(0, 0)
+        self.splitter.setStretchFactor(1, 1)
+        self.splitter.setSizes([300, 800])
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.toolbar)
+        layout.addWidget(self.splitter)
+
+        self._word_count_timer = QTimer(self)
+        self._word_count_timer.setSingleShot(True)
+        self._word_count_timer.setInterval(WORD_COUNT_DELAY_MS)
+        self._word_count_timer.timeout.connect(self.start_word_count)
+        self._word_count_task: Task | None = None
+        self._layout_task: Task | None = None
+        self._rest_layout_task: Task | None = None
+        self._replacing_layout = False
+        self._pending_scroll: int | None = None
+        self._pending_scroll_timer = QTimer(self)
+        self._pending_scroll_timer.setSingleShot(True)
+        self._pending_scroll_timer.setInterval(PENDING_SCROLL_MS)
+        self._pending_scroll_timer.timeout.connect(lambda: setattr(self, "_pending_scroll", None))
+        self.editor.verticalScrollBar().rangeChanged.connect(self._range_changed)
+        self._anchor: tuple[int, float] | None = None  # (position, pixels above the view top)
+        self.document.contentsChanged.connect(self._word_count_timer.start)
+        self.chapter_index.changed.connect(self._chapters_changed)
+        self.editor.cursorPositionChanged.connect(self._update_current_chapter)
+        self.editor.cursorPositionChanged.connect(self._update_format_state)
+        self.editor.before_long_jump = self._before_long_jump
+        self._held_keys: list[QKeyEvent] = []
+        self.editor.hold_key = self._hold_key_while_laying_out
+        self.spelling = Spelling(self)
+        self.editor.spelling = self.spelling
+        self.editor.context_menu_hook = self.show_context_menu
+        self.spelling.changed.connect(self.editor.viewport().update)
+        self.spelling.changed.connect(self.page_view.viewport().update)
+        self.editor.copyAvailable.connect(self.actions["translate"].setEnabled)
+        self.editor.layout_about_to_change.connect(self._layout_about_to_change)
+        self.editor.layout_changed.connect(self._layout_changed)
+        self.page_view.paginator.changed.connect(self._pages_changed)
+        self.document.undoAvailable.connect(self.actions["undo"].setEnabled)
+        self.document.redoAvailable.connect(self.actions["redo"].setEnabled)
+        self.editor.copyAvailable.connect(lambda available: self.actions["cut"].setEnabled(
+            available and not self.read_only))
+        self.editor.copyAvailable.connect(self.actions["copy"].setEnabled)
+
+        panel = self.chapter_panel
+        panel.chapter_activated.connect(self.go_to_chapter)
+        panel.move_requested.connect(self.move_chapter)
+        panel.duplicate_requested.connect(self.duplicate_chapter)
+        panel.delete_requested.connect(self.delete_chapter)
+        panel.cut_requested.connect(self.cut_chapter)
+        panel.copy_requested.connect(self.copy_chapter)
+        panel.paste_requested.connect(self.paste_chapters)
+        panel.new_chapter_requested.connect(self.new_chapter)
+        self.search_panel.hit_activated.connect(self.select_range)
+        self.search_panel.closed.connect(self.focus_text)
+        self.story_check.closed.connect(lambda: self.show_story_check(False))
+        self.editor.note_marks = self.note_marks
+        self.editor.note_clicked = self.open_note
+        self.note_marks.changed.connect(self.editor.viewport().update)
+        self.note_marks.changed.connect(self.page_view.viewport().update)
+        self.notes_panel.jump_requested.connect(self.select_range)
+        self.notes_panel.changed.connect(self.notes_changed)
+        self.notes_panel.changed.connect(self.story_check.mark_outdated)
+        self.notes_panel.changed.connect(self.story_check.show_chapter)
+        self.story_check.note_requested.connect(self.open_note)
+        self._chapter_count = 0
+        self.chapter_index.changed.connect(self._bring_back_notes_after_undo)
+        self.editor.cursorPositionChanged.connect(self._select_note_at_cursor)
+        self.editor.cursorPositionChanged.connect(self._update_add_note)
+        self.story_check.open_requested.connect(self.open_requested)
+        self.story_check.jump_requested.connect(lambda position: self.select_range(position, position))
+        self.refresh_chapters()
+
+    # --- actions ----------------------------------------------------------
+
+    def _action(self, key: str, text: str, slot, shortcut=None, checkable: bool = False,
+                tooltip: str = "") -> QAction:
+        action = QAction(text, self)
+        if shortcut is not None:
+            action.setShortcut(shortcut)
+            action.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
+        action.setCheckable(checkable)
+        if tooltip:
+            action.setToolTip(tooltip)
+        action.triggered.connect(slot)
+        self.actions[key] = action
+        return action
+
+    def _create_actions(self) -> None:
+        editor = self.editor
+        keys = QKeySequence.StandardKey
+        self._action("undo", "&Undo", editor.undo, keys.Undo).setEnabled(False)
+        self._action("redo", "&Redo", editor.redo, keys.Redo).setEnabled(False)
+        self._action("cut", "Cu&t", editor.cut, keys.Cut).setEnabled(False)
+        self._action("copy", "&Copy", editor.copy, keys.Copy).setEnabled(False)
+        self._action("paste", "&Paste", editor.paste, keys.Paste)
+        self._action("duplicate", "D&uplicate", editor.duplicate, "Ctrl+D",
+                     tooltip="Duplicate the selection or the current paragraph")
+        self._action("delete", "&Delete", editor.delete_selection)
+        self._action("select_all", "Select &All", editor.selectAll, keys.SelectAll)
+        self._action("find", "&Find…", lambda: self.open_search(), keys.Find)
+        self._action("replace", "&Replace…", lambda: self.open_search(replace=True), "Ctrl+H")
+        self._action("bold", "&Bold", editor.toggle_bold, keys.Bold, checkable=True)
+        self._action("italic", "&Italic", editor.toggle_italic, keys.Italic, checkable=True)
+        self._action("underline", "&Underline", editor.toggle_underline, keys.Underline, checkable=True)
+        for text, level in PARAGRAPH_STYLES:
+            self._action(f"style_{level}", text, lambda _c=False, lv=level: self.set_paragraph_level(lv),
+                         f"Ctrl+Alt+{level}")
+        self._action("new_chapter", "New &chapter", self.new_chapter, "Ctrl+Shift+Return")
+        self._action("scene_break", "Scene &break", self.insert_scene_break, "Ctrl+Alt+Return")
+        self._action("zoom_in", "Zoom &in", lambda: self.zoom_by(1), keys.ZoomIn)
+        self._action("zoom_out", "Zoom &out", lambda: self.zoom_by(-1), keys.ZoomOut)
+        self._action("zoom_reset", "&Reset zoom", editor.reset_zoom, "Ctrl+0")
+        self._action("translate", "&Translate selection…", lambda: self.translate_requested.emit(),
+                     "Ctrl+Shift+T", tooltip="Translate the selected text (sends only that text)").setEnabled(False)
+        self._action("page_view", "&Page view", lambda checked: self.page_view_toggled.emit(checked),
+                     "Ctrl+Shift+P", checkable=True,
+                     tooltip="Show pages with margins (Ctrl+Shift+P); zoom out to see several side by side")
+        self._action("add_note", "Add &note…", self.add_note, "Ctrl+Alt+M",
+                     tooltip="Note on the selected text: a title, your thoughts, links to the boards "
+                             "(Ctrl+Alt+M)").setEnabled(False)
+        self._action("story_check", "Story &check", self.show_story_check, "Ctrl+Shift+K", checkable=True,
+                     tooltip="Who is mentioned where, who met whom when, who knows what, and warnings "
+                             "(Ctrl+Shift+K); rule-based and offline")
+
+    def _create_toolbar(self) -> QToolBar:
+        toolbar = QToolBar()
+        toolbar.setMovable(False)
+        for key in ("undo", "redo"):
+            toolbar.addAction(self.actions[key])
+        toolbar.addSeparator()
+        self.style_combo = QComboBox()
+        self.style_combo.setToolTip("Paragraph style (Ctrl+Alt+0…3)")
+        for text, level in PARAGRAPH_STYLES:
+            self.style_combo.addItem(text, level)
+        self.style_combo.activated.connect(
+            lambda index: self.set_paragraph_level(self.style_combo.itemData(index)))
+        toolbar.addWidget(self.style_combo)
+        for key, label in (("bold", "B"), ("italic", "I"), ("underline", "U")):
+            action = self.actions[key]
+            toolbar.addAction(action)
+            toolbar.widgetForAction(action).setText(label)
+        toolbar.addSeparator()
+        toolbar.addAction(self.actions["new_chapter"])
+        toolbar.addAction(self.actions["scene_break"])
+        toolbar.addSeparator()
+        toolbar.addAction(self.actions["find"])
+        toolbar.addSeparator()
+        toolbar.addAction(self.actions["zoom_out"])
+        toolbar.addAction(self.actions["zoom_reset"])
+        toolbar.addAction(self.actions["zoom_in"])
+        toolbar.addAction(self.actions["page_view"])
+        toolbar.addSeparator()
+        toolbar.addAction(self.actions["story_check"])
+        self.editor.zoom_changed.connect(
+            lambda percent: self.actions["zoom_reset"].setText(f"{percent} %"))
+        self.editor.zoom_changed.connect(self._update_zoom_actions)
+        self._update_zoom_actions(self.editor.zoom_percent)
+        self.actions["zoom_reset"].setText("100 %")
+        self.actions["zoom_reset"].setProperty("overview_name", "Reset zoom")  # see shortcuts_dialog
+        return toolbar
+
+    def _update_format_state(self) -> None:
+        editor = self.editor
+        self.actions["bold"].setChecked(editor.fontWeight() > 500)
+        self.actions["italic"].setChecked(editor.fontItalic())
+        self.actions["underline"].setChecked(editor.fontUnderline())
+        index = self.style_combo.findData(editor.paragraph_level())
+        self.style_combo.setCurrentIndex(max(index, 0))
+
+    # --- settings ---------------------------------------------------------
+
+    def set_delimiter_style(self, style: str) -> None:
+        self.delimiter_style = style
+        self.editor.delimiter_style = style
+        self.editor.viewport().update()
+        self.page_view.viewport().update()
+
+    def set_page_options(self, page_view: bool, scroll_by_page: bool, side_by_side: bool) -> None:
+        self.editor.scroll_by_page = scroll_by_page
+        self.actions["page_view"].setChecked(page_view)
+        if side_by_side != self.page_view.side_by_side:
+            top = self.page_view.first_visible_page()
+            self.page_view.side_by_side = side_by_side
+            if self.page_view_shown:
+                self.page_view.scroll_to_page(top)
+        if page_view == self.page_view_shown:
+            return
+        self._remember_place()
+        had_focus = self.text_stack.currentWidget().hasFocus()
+        self.page_view.paginator.set_enabled(page_view)
+        self.text_stack.setCurrentWidget(self.page_view if page_view else self.editor)
+        self.minimap.set_source(self._page_source if page_view else self._editor_source)
+        self._apply_text_layout(self.document.characterCount())
+        if had_focus:
+            self.focus_text()
+
+    def _apply_text_layout(self, expected_characters: int) -> None:
+        """Page view: lay the text out at print resolution if it fits (else at the screen's), page wide.
+        Draft view: the editor's own layout. Either way Qt starts laying out again (see _layout_changed)."""
+        if self.page_view_shown:
+            dpi = layout_dpi_for(expected_characters, self.editor.base_font.pointSizeF(), self.logicalDpiY())
+            geometry = page_geometry(dpi)
+            self._layout_device = layout_device(dpi)  # kept alive here; the layout only points to it
+            self.document.documentLayout().setPaintDevice(self._layout_device)
+            self.page_view.page_geometry = geometry
+            self.page_view.paginator.text_height = geometry.text_height
+            inset = frame_inset(self._layout_device)
+            self.page_view.inset = inset
+            # A new device needs a fresh layout even at the same width.
+            self.editor.set_reference_width(geometry.text_width + 2 * inset, force=True)
+        else:
+            self.document.documentLayout().setPaintDevice(None)
+            self._layout_device = None
+            self.editor.set_reference_width(None)
+
+    # --- zoom and layout ----------------------------------------------------
+
+    @property
+    def page_view_shown(self) -> bool:
+        return self.text_stack.currentWidget() is self.page_view
+
+    def _update_zoom_actions(self, percent: int) -> None:
+        self.actions["zoom_in"].setEnabled(percent < ZOOM_MAX)
+        self.actions["zoom_out"].setEnabled(percent > ZOOM_MIN)
+        self.actions["zoom_reset"].setEnabled(percent != 100)
+
+    def zoom_by(self, step: int) -> None:
+        if step > 0:
+            self.editor.zoom_in()
+        else:
+            self.editor.zoom_out()
+
+    def _remember_place(self) -> None:
+        """Remembers what to keep on screen through a re-layout: the cursor if it's visible,
+        else the text at the top. Stored as (position, its line's distance from the view top)."""
+        if self._anchor is not None:
+            return
+        cursor_position = self.editor.textCursor().position()
+        if self.page_view_shown:
+            visible = self.page_view.cursor_rect()
+            on_screen = visible.bottom() >= 0 and visible.top() <= self.page_view.viewport().height()
+            self._anchor = (cursor_position if on_screen else self.first_visible_position(), 0.0)
+            return
+        # Compare positions first: cursorRect() of a cursor far below would lay all that text out.
+        top = self.editor.verticalScrollBar().value()
+        bottom = top + self.editor.viewport().height()
+        layout = self.document.documentLayout()
+        first = layout.hitTest(QPointF(0, top), Qt.HitTestAccuracy.FuzzyHit)
+        last = layout.hitTest(QPointF(self.editor.viewport().width(), bottom), Qt.HitTestAccuracy.FuzzyHit)
+        if first <= cursor_position <= last:
+            self._anchor = (cursor_position, float(self.editor.cursorRect().top()))
+        else:
+            position = self.first_visible_position()
+            self._anchor = (position, self._line_top(position) - self.editor.verticalScrollBar().value())
+
+    def _line_top(self, position: int) -> float:
+        block = self.document.findBlock(position)
+        top = self.document.documentLayout().blockBoundingRect(block).top()
+        line = block.layout().lineForTextPosition(position - block.position())
+        return top + (line.y() if line.isValid() else 0.0)
+
+    def _layout_about_to_change(self) -> None:
+        self._remember_place()
+        # QTextEdit lays the text out down to its scroll position the moment the layout changes,
+        # all at once. At the top that's nothing; the place is restored in slices afterwards.
+        self.editor.verticalScrollBar().setValue(0)
+        self.page_view.verticalScrollBar().setValue(0)
+
+    def _layout_changed(self) -> None:
+        """Lays the text out again up to the remembered place in slices, then goes back there."""
+        anchor = self._anchor or (0, 0.0)
+        if self._layout_task is not None and self._layout_task.running:
+            self._replacing_layout = True  # a newer layout replaces it: keep the remembered place
+            self._layout_task.cancel()
+            self._replacing_layout = False
+        if self.page_view_shown:
+            self.page_view.paginator.reset()
+            self.page_view.verticalScrollBar().setValue(0)
+        else:
+            self.editor.verticalScrollBar().setValue(0)  # painting further down would lay out everything at once
+        if self._rest_layout_task is not None and self._rest_layout_task.running:
+            self._rest_layout_task.cancel()
+        self._layout_task = run_with_waiter(
+            self.window(), "Laying out the manuscript…", self._place_steps(anchor[0]),
+            on_finished=lambda _result: self._return_to(anchor), on_cancelled=self._forget_place)
+
+    def _place_steps(self, position: int) -> Steps:
+        """Everything needed to show position, in slices: the layout down to it, and in page view
+        the page breaks down to it."""
+        for done, total in layout_steps(self.document, position + 1):
+            yield (done, total * 2 if self.page_view_shown else total)
+        if self.page_view_shown:
+            total = max(1, self.document.characterCount())
+            target = self._line_top(min(position, total - 1))
+            for done, all_y in self.page_view.paginator.extend_steps(target):
+                yield (total + done * total // all_y, total * 2)
+
+    def _lay_out_the_rest(self) -> None:
+        """Lays out the text below the remembered place in the background, so jumping there later
+        (Ctrl+End, the minimap) doesn't have to do it all at once."""
+        if self._rest_layout_task is not None and self._rest_layout_task.running:
+            self._rest_layout_task.cancel()
+        self._rest_layout_task = Task(layout_steps(self.document, self.document.characterCount()), self,
+                                      slice_ms=10)
+        self._rest_layout_task.finished.connect(self._check_layout_limit)
+        self._rest_layout_task.start()
+
+    def _check_layout_limit(self, _result=None) -> None:
+        """Qt can't show text lower than about 8.4 million pixels in one document; say so instead of
+        silently drawing the end in the wrong place."""
+        if self.document.documentLayout().documentSize().height() >= QT_LAYOUT_LIMIT * 0.99:
+            self.message.emit("This manuscript is too long to show completely at this zoom and width. "
+                              "Zoom out, widen the window, or use page view.")
+
+    def _before_long_jump(self, event: QKeyEvent) -> bool:
+        """Ctrl+End while the end isn't laid out yet: lay it out in slices behind the waiter first."""
+        if self._rest_layout_task is None or not self._rest_layout_task.running:
+            return False
+        self._rest_layout_task.cancel()
+        key = QKeyEvent(event.type(), event.key(), event.modifiers(), event.text())
+        self._layout_task = run_with_waiter(
+            self.window(), "Laying out the manuscript…", layout_steps(self.document, self.document.characterCount()),
+            on_finished=lambda _result: QApplication.sendEvent(self.editor, key))
+        return True
+
+    def _hold_key_while_laying_out(self, event: QKeyEvent) -> bool:
+        """While the text is laid out again after a width change, an edit would make Qt finish the
+        layout at once (seconds for a long manuscript). Keep the keys and type them afterwards."""
+        if self._layout_task is None or not self._layout_task.running:
+            return False
+        self._held_keys.append(QKeyEvent(event.type(), event.key(), event.modifiers(), event.text(),
+                                         event.isAutoRepeat(), event.count()))
+        return True
+
+    def _type_held_keys(self) -> None:
+        keys, self._held_keys = self._held_keys, []
+        for key in keys:
+            QApplication.sendEvent(self.editor, key)
+
+    def _return_to(self, anchor: tuple[int, float]) -> None:
+        QTimer.singleShot(0, self._type_held_keys)  # after the place is restored
+        self._anchor = None
+        self._lay_out_the_rest()
+        position, screen_y = anchor
+        if self.page_view_shown:
+            self.page_view.scroll_to_position(position)
+            if position == self.editor.textCursor().position():
+                self.page_view.ensure_cursor_visible()
+            return
+        self._scroll_draft_to(int(self._line_top(position) - screen_y))
+
+    def _scroll_draft_to(self, target: int) -> None:
+        """QTextEdit updates its scroll range from a timer after a layout, so setValue may clip to the
+        old range. Try again whenever the range grows, for a moment; never invent a range ourselves."""
+        bar = self.editor.verticalScrollBar()
+        bar.setValue(target)
+        self._pending_scroll = target if bar.value() != target else None
+        if self._pending_scroll is not None:
+            self._pending_scroll_timer.start()
+
+    def _range_changed(self) -> None:
+        if self._pending_scroll is None:
+            return
+        bar = self.editor.verticalScrollBar()
+        bar.setValue(self._pending_scroll)
+        if bar.value() == self._pending_scroll:
+            self._pending_scroll = None
+
+    def _forget_place(self) -> None:
+        if not self._replacing_layout:
+            self._anchor = None
+            self._type_held_keys()
+
+    def run_pending_layout(self) -> None:
+        """Finishes a running relayout at once (tests, loading)."""
+        if self._layout_task is not None and self._layout_task.running:
+            self._layout_task.run_to_end()
+
+    # --- loading ---------------------------------------------------------------
+
+    def load_manuscript(self, html: str, zoom: int, cursor_position: int,
+                        on_finished=None, on_cancelled=None) -> Task:
+        """Replaces the text in slices behind a waiter, then puts the cursor back where it was saved."""
+        for task in (self._layout_task, self._rest_layout_task, self._word_count_task):
+            if task is not None and task.running:
+                task.cancel()
+        self.text_stack.setEnabled(False)
+        self.minimap.setEnabled(False)
+        self.word_count_changed.emit(-1)  # counting
+        self.editor.clear()  # so the zoom below doesn't lay out the old story again
+        self.editor.set_zoom(zoom)
+        if self.page_view_shown:
+            self._apply_text_layout(len(html) // 2)  # roughly the text without the markup
+        self.run_pending_layout()
+
+        def finished(_result) -> None:
+            self.document.clearUndoRedoStacks()
+            cursor = self.editor.textCursor()
+            cursor.setPosition(min(max(cursor_position, 0), self.document.characterCount() - 1))
+            self.editor.setTextCursor(cursor)
+            self.text_stack.setEnabled(True)
+            self.minimap.setEnabled(True)
+            self.scroll_to_position(cursor.position())
+            self.ensure_cursor_visible()
+            self._chapters_changed()
+            self._lay_out_the_rest()
+            if on_finished is not None:
+                on_finished()
+
+        def cancelled() -> None:
+            self.text_stack.setEnabled(True)
+            self.minimap.setEnabled(True)
+            self.chapter_index.paused = False
+            self.chapter_index.rebuild()
+            if on_cancelled is not None:
+                on_cancelled()
+
+        return run_with_waiter(self.window(), "Opening the story…", self._load_steps(html, cursor_position),
+                               on_finished=finished, on_cancelled=cancelled)
+
+    def _load_steps(self, html: str, cursor_position: int) -> Steps:
+        """Progress 0-1000. Appending in chunks lays the text out on the way, so reading takes most of
+        the time there; after one setHtml() call the layout up to the cursor is the bigger part."""
+        plan = loading_plan(html)
+        reading = LOAD_SHARE_CHUNKED if plan is not None else LOAD_SHARE_IN_ONE_GO
+        self.chapter_index.pause()  # it would rescan everything after some of the chunks
+        for done, total in filter(None, load_steps(self.document, html, plan)):
+            yield (done * reading // max(1, total), 1000)
+        yield from ((reading, 1000) for _ in self.chapter_index.rebuild_steps())
+        self.editor.normalize_headings()
+        yield (reading, 1000)
+        for done, total in self._place_steps(cursor_position):
+            yield (reading + done * (1000 - reading) // max(1, total), 1000)
+        yield (1000, 1000)
+
+    def _pages_changed(self) -> None:
+        paginator = self.page_view.paginator
+        self.page_count_changed.emit(paginator.estimated_page_count(), paginator.complete)
+
+    # --- what is on screen --------------------------------------------------
+
+    def focus_text(self) -> None:
+        self.text_stack.currentWidget().setFocus()
+
+    def first_visible_position(self) -> int:
+        """Document position at the top of whatever shows the text."""
+        if self.page_view_shown:
+            return self.page_view.first_visible_position()
+        y = self.editor.verticalScrollBar().value()
+        position = self.document.documentLayout().hitTest(QPointF(1, y + 1), Qt.HitTestAccuracy.FuzzyHit)
+        return max(0, position)
+
+    def scroll_to_position(self, position: int) -> None:
+        """Puts the block holding position at the top (its page in page view)."""
+        cursor = QTextCursor(self.document)
+        cursor.setPosition(min(max(position, 0), self.document.characterCount() - 1))
+        if self.page_view_shown:
+            self.page_view.scroll_to_position(cursor.position())
+            return
+        block = cursor.block()
+        block_top = self.document.documentLayout().blockBoundingRect(block).top()
+        self.editor.verticalScrollBar().setValue(int(block_top - block.blockFormat().topMargin()))
+
+    def ensure_cursor_visible(self) -> None:
+        if self.page_view_shown:
+            self.page_view.ensure_cursor_visible()
+        else:
+            self.editor.ensureCursorVisible()
+
+    # --- paragraph and chapter editing -----------------------------------
+
+    def set_paragraph_level(self, level: int) -> None:
+        if self.read_only:
+            return
+        self.editor.set_paragraph_level(level)
+        self._update_format_state()
+        self.focus_text()
+
+    def new_chapter(self) -> None:
+        if self.read_only:
+            return
+        count = len(self.chapter_index)
+        self.editor.insert_chapter(f"Chapter {count + 1}")
+        self.focus_text()
+
+    def insert_scene_break(self) -> None:
+        if self.read_only:
+            return
+        self.editor.insert_scene_break(self.delimiter_style)
+        self.focus_text()
+
+    # --- chapter list and word counts -------------------------------------
+
+    def refresh_chapters(self) -> None:
+        """Updates the chapter list and counts words right away (normally both happen on their own)."""
+        self._chapters_changed()
+        self.start_word_count()
+        if self._word_count_task is not None:
+            self._word_count_task.run_to_end()
+
+    def _chapters_changed(self) -> None:
+        index = self.chapter_index
+        counts = self.chapter_counts[1:] if len(self.chapter_counts) == len(index) + 1 else []
+        current = index.index_at(self.editor.textCursor().position())
+        self.chapter_panel.set_chapters(index.titles, counts, current)
+
+    def _update_current_chapter(self) -> None:
+        current = self.chapter_index.index_at(self.editor.textCursor().position())
+        self.story_check.set_chapter(current)
+        if current != self.chapter_panel.list.currentRow():
+            self.chapter_panel.list.blockSignals(True)
+            self.chapter_panel.list.setCurrentRow(current)
+            self.chapter_panel.list.blockSignals(False)
+
+    def start_word_count(self) -> None:
+        """Counts words in the background; a newer count replaces one still running."""
+        if self._word_count_task is not None and self._word_count_task.running:
+            self._word_count_task.cancel()
+        steps = word_count_steps(self.document, self.chapter_index.ranges())
+        self._word_count_task = Task(steps, self)
+        self._word_count_task.finished.connect(self._word_count_finished)
+        self._word_count_task.start()
+
+    def _word_count_finished(self, result: tuple[int, list[int]]) -> None:
+        total, self.chapter_counts = result
+        self._chapters_changed()
+        self.word_count_changed.emit(total)
+
+    def go_to_chapter(self, index: int) -> None:
+        starts = self.chapter_index.starts
+        if not 0 <= index < len(starts):
+            return
+        cursor = QTextCursor(self.document)
+        cursor.setPosition(starts[index])
+        self.editor.setTextCursor(cursor)
+        self.scroll_to_position(starts[index])
+        self.chapter_panel.list.setCurrentRow(index)
+        self.focus_text()
+
+    def _after_chapter_change(self, select: int, text: str) -> None:
+        self._chapters_changed()
+        self.notes_panel.refresh()  # new order, or a passage gone with its chapter
+        self.go_to_chapter(select)
+        self.message.emit(text)
+
+    def move_chapter(self, source: int, target: int) -> None:
+        if self.read_only:
+            return
+        kept = self.note_marks.keep()
+        chapters.move_chapter(self.document, source, target)
+        self.note_marks.restore(kept)
+        self._after_chapter_change(target, "Chapter moved (Ctrl+Z to undo)")
+
+    def duplicate_chapter(self, index: int) -> None:
+        if self.read_only:
+            return
+        kept = self.note_marks.keep()
+        chapters.duplicate_chapter(self.document, index)
+        self.note_marks.restore(kept)
+        self._after_chapter_change(index + 1, "Chapter duplicated")
+
+    def delete_chapter(self, index: int) -> None:
+        if self.read_only:
+            return
+        kept = self.note_marks.keep()
+        chapters.delete_chapter(self.document, index)
+        self.note_marks.restore(kept)  # its notes are parked: pasting the chapter brings them back
+        remaining = len(self.chapter_index)
+        self._after_chapter_change(min(index, remaining - 1), "Chapter deleted (Ctrl+Z to undo)")
+
+    def copy_chapter(self, index: int) -> None:
+        QApplication.clipboard().setMimeData(chapters.chapters_to_mime(self.document, [index]))
+        self.message.emit("Chapter copied")
+
+    def cut_chapter(self, index: int) -> None:
+        if self.read_only:
+            return
+        self.copy_chapter(index)
+        self.delete_chapter(index)
+        self.message.emit("Chapter cut (Ctrl+Z to undo)")
+
+    def paste_chapters(self, after_index: int) -> None:
+        if self.read_only:
+            return
+        contents = chapters.chapters_from_mime(QApplication.clipboard().mimeData())
+        if not contents:
+            self.message.emit("The clipboard holds no chapters. Copy a chapter from the list first.")
+            return
+        if after_index < 0:
+            after_index = len(self.chapter_index) - 1
+        kept = self.note_marks.keep()
+        chapters.insert_chapters(self.document, after_index, contents)
+        self.note_marks.restore(kept)
+        self.note_marks.attach_parked_chapters()
+        self._after_chapter_change(after_index + 1, f"Pasted {len(contents)} chapter(s)")
+
+    # --- search -----------------------------------------------------------
+
+    def open_search(self, replace: bool = False) -> None:
+        selected = self.editor.textCursor().selectedText()
+        self.search_panel.open_panel(selected if " " not in selected else "", focus_replace=replace)
+
+    # --- read-only ------------------------------------------------------------
+
+    EDITING_ACTIONS = ("undo", "redo", "cut", "paste", "duplicate", "delete", "replace", "bold", "italic",
+                       "underline", "style_0", "style_1", "style_2", "style_3", "new_chapter", "scene_break",
+                       "add_note")
+
+    def set_read_only(self, read_only: bool) -> None:
+        """Nothing in the manuscript can change: typing, formatting, chapter operations, replacing."""
+        self.read_only = read_only
+        self.editor.setReadOnly(read_only)
+        self.editor.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse | Qt.TextInteractionFlag.TextSelectableByKeyboard
+            if read_only else Qt.TextInteractionFlag.TextEditorInteraction)
+        cursor = self.editor.textCursor()
+        for key in self.EDITING_ACTIONS:
+            action = self.actions[key]
+            if read_only:
+                action.setEnabled(False)
+            elif key == "undo":
+                action.setEnabled(self.document.isUndoAvailable())
+            elif key == "redo":
+                action.setEnabled(self.document.isRedoAvailable())
+            elif key == "cut":
+                action.setEnabled(cursor.hasSelection())
+            elif key == "add_note":
+                action.setEnabled(self.note_range_at() is not None)
+            else:
+                action.setEnabled(True)
+        self.style_combo.setEnabled(not read_only)
+        self.chapter_panel.set_read_only(read_only)
+        self.search_panel.set_read_only(read_only)
+        self.notes_panel.set_read_only(read_only)
+
+    # --- notes ----------------------------------------------------------------
+
+    def _bring_back_notes_after_undo(self) -> None:
+        """Undoing a chapter delete brings the chapter back; its parked notes go with it. Only when the
+        number of chapters changes, so typing never pays for it."""
+        count = len(self.chapter_index)
+        if count != self._chapter_count:
+            self._chapter_count = count
+            if self.note_marks.parked:
+                self.note_marks.attach_parked_chapters()
+
+    def chapter_title_at(self, position: int) -> str:
+        index = self.chapter_index.index_at(position)
+        titles = self.chapter_index.titles
+        return titles[index] if 0 <= index < len(titles) else "Before the first chapter"
+
+    def passage_text(self, start: int, end: int) -> str:
+        cursor = QTextCursor(self.document)
+        cursor.setPosition(min(start, self.document.characterCount() - 1))
+        cursor.setPosition(min(end, self.document.characterCount() - 1), QTextCursor.MoveMode.KeepAnchor)
+        return cursor.selectedText().replace("\u2029", " ")
+
+    def note_places(self) -> dict[str, tuple[int, int]]:
+        """Note id -> (chapter index, position) for the Story check."""
+        places = {}
+        for note_id in self.note_marks.cursors:
+            start, _end = self.note_marks.range(note_id)
+            places[note_id] = (self.chapter_index.index_at(start), start)
+        return places
+
+    def note_range_at(self, position: int | None = None) -> tuple[int, int] | None:
+        """What a new note would be on: the selection, else the word at position (or at the cursor)."""
+        cursor = self.editor.textCursor()
+        if cursor.hasSelection() and (position is None or cursor.selectionStart() <= position <= cursor.selectionEnd()):
+            return cursor.selectionStart(), cursor.selectionEnd()
+        word = QTextCursor(self.document)
+        word.setPosition(cursor.position() if position is None else position)
+        word.select(QTextCursor.SelectionType.WordUnderCursor)
+        return (word.selectionStart(), word.selectionEnd()) if word.selectedText().strip() else None
+
+    def _update_add_note(self) -> None:
+        self.actions["add_note"].setEnabled(not self.read_only and self.note_range_at() is not None)
+
+    def add_note(self, position: int | None = None) -> None:
+        if isinstance(position, bool):  # the action's “checked” argument, not a position
+            position = None
+        found = None if self.read_only else self.note_range_at(position)
+        if found is None:
+            return
+        self.left_tabs.setCurrentWidget(self.notes_panel)
+        self.notes_panel.add_note(*found)
+
+    def open_note(self, note_id: str) -> None:
+        self.left_tabs.setCurrentWidget(self.notes_panel)
+        self.notes_panel.select_note(note_id)
+
+    def _select_note_at_cursor(self) -> None:
+        note_id = self.note_marks.note_at(self.editor.textCursor().position())
+        if note_id is not None:
+            self.notes_panel.select_note(note_id)
+
+    def show_story_check(self, shown: bool) -> None:
+        self.left_tabs.setCurrentWidget(self.story_check if shown else self.chapter_panel)
+        if shown:
+            self.story_check.set_chapter(self.chapter_index.index_at(self.editor.textCursor().position()))
+        else:
+            self.focus_text()
+
+    def select_range(self, start: int, end: int) -> None:
+        cursor = QTextCursor(self.document)
+        cursor.setPosition(start)
+        cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+        self.editor.setTextCursor(cursor)
+        self.ensure_cursor_visible()
+
+    # --- right-click menu ---------------------------------------------------
+
+    def show_context_menu(self, position: int, global_position) -> None:
+        """The editor's own menu, with spelling suggestions on top for a misspelled word and
+        Translate when text is selected. Suggestions arrive while the menu is open."""
+        menu = self.editor.createStandardContextMenu()
+        first = menu.actions()[0] if menu.actions() else None
+        misspelling = None if self.read_only else self.spelling.misspelling_at(self.document, position)
+        if misspelling is not None:
+            waiting = QAction("Looking for suggestions…", menu)
+            waiting.setEnabled(False)
+            menu.insertAction(first, waiting)
+            add = QAction(f"Add “{misspelling.word}” to the dictionary", menu)
+            add.triggered.connect(lambda: self.spelling.add_to_dictionary(misspelling.word))
+            ignore = QAction(f"Ignore “{misspelling.word}”", menu)
+            ignore.triggered.connect(lambda: self.spelling.ignore(misspelling.word))
+            menu.insertAction(first, add)
+            menu.insertAction(first, ignore)
+            menu.insertSeparator(first)
+
+            def add_suggestion(word: str) -> None:
+                action = QAction(word, menu)
+                font = action.font()
+                font.setBold(True)
+                action.setFont(font)
+                action.triggered.connect(lambda _c=False: self.replace_range(
+                    misspelling.start, misspelling.length, word))
+                menu.insertAction(waiting, action)
+                waiting.setText("Looking for more…")
+
+            def done(found_any: bool) -> None:
+                if found_any:
+                    menu.removeAction(waiting)
+                else:
+                    waiting.setText("No suggestions")
+
+            stop_suggestions = self.spelling.suggest(misspelling.word, add_suggestion, done)
+        note_id = self.note_marks.note_at(position)
+        if note_id is not None:
+            note = self.notes_panel.story.note(note_id)
+            open_note = QAction(f"Open note: {(note.title if note else '') or 'Untitled note'}", menu)
+            open_note.triggered.connect(lambda: self.open_note(note_id))
+            menu.insertAction(first, open_note)
+        add_note = QAction("Add &note…", menu)
+        add_note.setShortcut(self.actions["add_note"].shortcut())
+        add_note.setEnabled(not self.read_only and self.note_range_at(position) is not None)
+        add_note.triggered.connect(lambda: self.add_note(position))
+        menu.insertAction(first, add_note)
+        menu.insertSeparator(first)
+        block = self.document.findBlock(position)
+        entity_id = mention_at(block.text(), position - block.position(), self.story_check.story)
+        if entity_id is not None:
+            _key, entity = self.story_check.story.find(entity_id)
+            open_card = QAction(f"Open card: {entity.name or 'Unnamed'}", menu)
+            open_card.triggered.connect(lambda: self.open_requested.emit(entity_id))
+            menu.insertAction(first, open_card)
+            menu.insertSeparator(first)
+        if self.editor.textCursor().hasSelection():
+            menu.addSeparator()
+            menu.addAction(self.actions["translate"])
+        self.exec_menu(menu, global_position)
+        if misspelling is not None:
+            stop_suggestions()  # answers still on their way must not touch the closed menu
+        menu.deleteLater()
+
+    def exec_menu(self, menu: QMenu, global_position) -> None:
+        menu.exec(global_position)  # its own method so tests can run the menu without a modal loop
+
+    def replace_range(self, start: int, length: int, text: str) -> None:
+        if self.read_only:
+            return
+        cursor = QTextCursor(self.document)
+        cursor.setPosition(start)
+        cursor.setPosition(start + length, QTextCursor.MoveMode.KeepAnchor)
+        cursor.insertText(text)

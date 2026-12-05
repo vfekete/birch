@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QLocale, Qt, QTime, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
+    QFileDialog,
     QLabel,
     QListWidget,
     QListWidgetItem,
@@ -15,17 +18,35 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QSplitter,
     QStackedWidget,
-    QTextEdit,
-    QVBoxLayout,
     QWidget,
 )
 
 from birch import APP_AUTHOR, APP_NAME, __version__
+from birch.document import StoryDocument
+from birch.export import FORMATS, ExportError, format_by_key, with_extension
+from birch.export.process import ExportProcess
+from birch.export.writers import check_writable
+from birch.ui.boards.characters_view import CharactersView
+from birch.ui.boards.events_board import EventsBoard
+from birch.ui.boards.inspirations_board import InspirationsBoard
+from birch.ui.boards.places_board import PlacesBoard
+from birch.ui.timeline_view import TimelineView
+from birch.ui.editor.chapters_view import ChaptersView
+from birch.storage.birch_file import FILE_EXTENSION, BirchFileError
 from birch.settings import THEME_DARK, THEME_LIGHT, THEME_SYSTEM, Settings
 from birch.ui.settings_dialog import SettingsDialog
+from birch.ui.shortcuts_dialog import ShortcutsDialog
+from birch.services.dictionaries import LANGUAGES, DictionaryDownload, Language, language
+from birch.services.translate import MYMEMORY, SERVICE_HOSTS, Translator
+from birch.ui.tasks import Waiter
+from birch.ui.translate_popup import TranslationPopup
 from birch.ui.theme import THEME_LABELS, apply_theme, is_dark
 
 SECTION_LIST_SIDE_PADDING = 10
+FILE_FILTER = f"Birch stories (*{FILE_EXTENSION})"
+CURSOR_SETTING = "cursor_position"
+ZOOM_SETTING = "zoom"
+SPELLING_SETTING = "spelling_language"
 
 
 @dataclass(frozen=True)
@@ -46,27 +67,15 @@ SECTIONS = (
 )
 
 
-class PlaceholderView(QWidget):
-    def __init__(self, section: Section, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        title = QLabel(f"<h2>{section.title}</h2>")
-        description = QLabel(section.description)
-        planned = QLabel(f"<i>Planned for version {section.planned_version}.</i>")
-        layout = QVBoxLayout(self)
-        layout.addStretch()
-        for label in (title, description, planned):
-            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            layout.addWidget(label)
-        layout.addStretch()
-
-
 class MainWindow(QMainWindow):
-    def __init__(self, settings: Settings, parent: QWidget | None = None) -> None:
+    def __init__(self, settings: Settings, document: StoryDocument | None = None,
+                 parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.settings = settings
-        self.setWindowTitle(APP_NAME)
+        self.document = document or StoryDocument(self)
         self.resize(1200, 800)
 
+        self.boards: dict[str, QWidget] = {}  # section key (= the story's list name) -> board
         self.section_list = QListWidget()
         self.section_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._style_section_list()
@@ -76,8 +85,7 @@ class MainWindow(QMainWindow):
             item.setData(Qt.ItemDataRole.UserRole, section.key)
             self.section_list.addItem(item)
             self.section_stack.addWidget(self._create_view(section))
-        self.section_list.currentRowChanged.connect(self.section_stack.setCurrentIndex)
-        self.section_list.setCurrentRow(0)
+        self.section_list.currentRowChanged.connect(self._show_section)
 
         self.splitter = QSplitter()
         self.splitter.setChildrenCollapsible(False)
@@ -88,12 +96,34 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self.splitter)
 
         self._create_menus()
+        self.section_list.setCurrentRow(0)
         self.statusBar().showMessage(f"{APP_NAME} {__version__}")
+        self.read_only_label = QLabel("<b>Read-only</b>")
+        self.read_only_label.setToolTip("File → Read-only to edit; Save As makes an editable copy")
+        self.read_only_label.hide()
+        self.statusBar().addPermanentWidget(self.read_only_label)
+        self.spelling_label = QLabel()
+        self.statusBar().addPermanentWidget(self.spelling_label)
+        self.chapters_view.spelling.status_changed.connect(self.spelling_label.setText)
+        self.page_count_label = QLabel()
+        self.statusBar().addPermanentWidget(self.page_count_label)
+        self.word_count_label = QLabel()
+        self.statusBar().addPermanentWidget(self.word_count_label)
+        self.chapters_view.word_count_changed.connect(self._show_word_count)
+        self.chapters_view.page_count_changed.connect(self._show_page_count)
+        self.chapters_view.refresh_chapters()
+
+        self._loading_story = False
+        self.autosave_timer = QTimer(self)
+        self.autosave_timer.timeout.connect(self.autosave)
+        self._connect_document()
 
         settings.changed.connect(self.apply_settings)
         self.apply_settings()
         self._restore_window()
         self.fit_section_list()
+        self._load_story_into_views()
+        self._update_title()
 
         application = QApplication.instance()
         if application is not None:
@@ -120,21 +150,114 @@ class MainWindow(QMainWindow):
 
     def _create_view(self, section: Section) -> QWidget:
         if section.key == "chapters":
-            self.manuscript_editor = QTextEdit()
+            self.chapters_view = ChaptersView()
+            self.manuscript_editor = self.chapters_view.editor
             self.manuscript_editor.setPlaceholderText(
-                "Manuscript draft. Chapters, search and minimap arrive in version 0.3.0."
+                "Start writing. Ctrl+Shift+Enter starts a new chapter."
             )
-            return self.manuscript_editor
-        return PlaceholderView(section)
+            self.chapters_view.message.connect(lambda text: self.statusBar().showMessage(text, 4000))
+            self.chapters_view.open_requested.connect(self.open_entity)
+            self.chapters_view.notes_changed.connect(self._board_changed)
+            return self.chapters_view
+        board_types = {"characters": CharactersView, "places": PlacesBoard, "events": EventsBoard,
+                       "inspirations": InspirationsBoard}
+        if section.key in board_types:
+            board = board_types[section.key]()
+            board.changed.connect(self._board_changed)
+            board.open_requested.connect(self.open_entity)
+            self.boards[section.key] = board
+            if section.key == "characters":
+                self.characters_view = board
+            if section.key == "events":
+                board.form.chapter_titles = self.chapter_titles
+            return board
+        if section.key == "timeline":
+            self.timeline_view = TimelineView()
+            self.timeline_view.chapter_titles = self.chapter_titles
+            self.timeline_view.changed.connect(self._board_changed)
+            self.timeline_view.open_requested.connect(self.open_entity)
+            self.timeline_view.chapter_activated.connect(self.go_to_chapter)
+            self.timeline_view.message.connect(lambda text: self.statusBar().showMessage(text, 5000))
+            return self.timeline_view
+        raise ValueError(f"no view for section {section.key}")
+
+    def _show_section(self, row: int) -> None:
+        self.section_stack.setCurrentIndex(row)
+        widget = self.section_stack.currentWidget()
+        if widget in self.boards.values() or widget is self.timeline_view:
+            widget.refresh()  # other boards may have added places or renamed characters
+        # The manuscript's actions (Ctrl+B, Ctrl+V, …) mustn't act on a hidden editor.
+        self.chapter_actions.setEnabled(self.section_stack.currentWidget() is self.chapters_view)
+
+    def show_section(self, key: str) -> None:
+        self.section_list.setCurrentRow(next(index for index, item in enumerate(SECTIONS) if item.key == key))
+
+    def chapter_titles(self) -> list[str]:
+        return list(self.chapters_view.chapter_index.titles)
+
+    def go_to_chapter(self, index: int) -> None:
+        self.show_section("chapters")
+        self.chapters_view.go_to_chapter(index)
+
+    def open_entity(self, entity_id: str) -> None:
+        """Shows a character, place, event or inspiration on its board."""
+        key, _entity = self.document.story.find(entity_id)
+        if key in self.boards:
+            self.show_section(key)
+            self.boards[key].open_entity(entity_id)
 
     def _create_menus(self) -> None:
         file_menu = self.menuBar().addMenu("&File")
+        self.new_action = self._add_action(file_menu, "&New", QKeySequence.StandardKey.New, self.new_story)
+        self.open_action = self._add_action(file_menu, "&Open…", QKeySequence.StandardKey.Open, self.open_story)
+        self.open_read_only_action = self._add_action(file_menu, "Open &read-only…", QKeySequence(),
+                                                      lambda: self.open_story(read_only=True))
+        self.open_read_only_action.setToolTip("Look at a story without any risk of changing it")
+        self.recent_menu = file_menu.addMenu("Open &Recent")
+        self.recent_menu.aboutToShow.connect(self._fill_recent_menu)
+        file_menu.addSeparator()
+        self.save_action = self._add_action(file_menu, "&Save", QKeySequence.StandardKey.Save, self.save_story)
+        self.save_as_action = self._add_action(
+            file_menu, "Save &As…", QKeySequence.StandardKey.SaveAs, self.save_story_as
+        )
+        self.read_only_action = QAction("Read-&only", self, checkable=True)
+        self.read_only_action.setToolTip("Nothing can be changed and the file is never written; "
+                                         "Save As makes an editable copy")
+        self.read_only_action.triggered.connect(self.set_read_only)
+        file_menu.addAction(self.read_only_action)
+        file_menu.addSeparator()
+        self.export_menu = file_menu.addMenu("&Export")
+        self.export_actions: dict[str, QAction] = {}
+        for export_format in FORMATS:
+            action = self.export_menu.addAction(f"{export_format.label} ({export_format.extension})…")
+            action.triggered.connect(lambda _checked=False, key=export_format.key: self.export_story(key))
+            self.export_actions[export_format.key] = action
+        file_menu.addSeparator()
         quit_action = QAction("&Quit", self)
         quit_action.setShortcut(QKeySequence.StandardKey.Quit)
         quit_action.triggered.connect(self.close)
         file_menu.addAction(quit_action)
 
+        actions = self.chapters_view.actions
+        self.chapter_actions = QActionGroup(self)
+        self.chapter_actions.setExclusionPolicy(QActionGroup.ExclusionPolicy.None_)
+        for action in actions.values():
+            self.chapter_actions.addAction(action)
+        edit_menu = self.menuBar().addMenu("&Edit")
+        for key in ("undo", "redo", None, "cut", "copy", "paste", "duplicate", "delete", "select_all",
+                    None, "find", "replace", None, "add_note", "translate"):
+            edit_menu.addSeparator() if key is None else edit_menu.addAction(actions[key])
+        self.chapters_view.translate_requested.connect(self.translate_selection)
+        format_menu = self.menuBar().addMenu("F&ormat")
+        for key in ("bold", "italic", "underline", None, "style_0", "style_1", "style_2", "style_3",
+                    None, "new_chapter", "scene_break"):
+            format_menu.addSeparator() if key is None else format_menu.addAction(actions[key])
+
         view_menu = self.menuBar().addMenu("&View")
+        for key in ("zoom_in", "zoom_out", "zoom_reset", None, "page_view", "story_check"):
+            view_menu.addSeparator() if key is None else view_menu.addAction(actions[key])
+        self.chapters_view.page_view_toggled.connect(self._set_page_view)
+        view_menu.addSeparator()
         theme_menu = view_menu.addMenu("&Theme")
         self.theme_actions: dict[str, QAction] = {}
         theme_group = QActionGroup(self)
@@ -150,15 +273,359 @@ class MainWindow(QMainWindow):
         view_menu.addAction(self.toggle_night_action)
 
         tools_menu = self.menuBar().addMenu("&Tools")
+        self.spelling_menu = tools_menu.addMenu("Spelling &language")
+        self.spelling_menu.aboutToShow.connect(self._fill_spelling_menu)
+        tools_menu.addSeparator()
         settings_action = QAction("&Settings…", self)
         settings_action.setShortcut(QKeySequence.StandardKey.Preferences)
         settings_action.triggered.connect(self.open_settings)
         tools_menu.addAction(settings_action)
 
         help_menu = self.menuBar().addMenu("&Help")
+        self.shortcuts_action = self._add_action(help_menu, "&Keyboard shortcuts…", QKeySequence.StandardKey.HelpContents,
+                                                 self.show_shortcuts)
+        self.shortcuts_dialog: ShortcutsDialog | None = None
         about_action = QAction(f"&About {APP_NAME}", self)
         about_action.triggered.connect(self.show_about)
         help_menu.addAction(about_action)
+
+    def _add_action(self, menu, text: str, shortcut, slot) -> QAction:
+        action = QAction(text, self)
+        action.setShortcut(shortcut)
+        action.triggered.connect(slot)
+        menu.addAction(action)
+        return action
+
+    # --- document ---------------------------------------------------------
+
+    def _connect_document(self) -> None:
+        self.manuscript_editor.document().modificationChanged.connect(self._editor_modification_changed)
+        self.document.modified_changed.connect(self._document_modified_changed)
+        self.document.story_replaced.connect(self._load_story_into_views)
+        self.document.path_changed.connect(self._update_title)
+        self.document.about_to_save.connect(self._store_views_into_story)
+
+    def _board_changed(self) -> None:
+        # Loading a story into the boards emits nothing, so every signal here is a user's edit.
+        self.document.set_modified(True)
+        self.chapters_view.story_check.mark_outdated()
+
+    def _editor_modification_changed(self, modified: bool) -> None:
+        if modified and not self._loading_story:
+            self.document.set_modified(True)
+
+    def _document_modified_changed(self, modified: bool) -> None:
+        self.setWindowModified(modified)
+        if not modified:
+            self.manuscript_editor.document().setModified(False)
+
+    def _load_story_into_views(self) -> None:
+        story = self.document.story
+        self._loading_story = True
+        for board in self.boards.values():
+            board.set_story(story)
+        self.timeline_view.set_story(story)
+        self.chapters_view.story_check.set_story(story)
+        zoom = story.document_settings.get(ZOOM_SETTING, 100)
+        position = story.document_settings.get(CURSOR_SETTING, 0)
+        self.chapters_view.load_manuscript(
+            story.manuscript_html, zoom if isinstance(zoom, int) else 100,
+            position if isinstance(position, int) else 0,
+            on_finished=self._story_loaded, on_cancelled=self._story_load_cancelled)
+
+    def _story_loaded(self) -> None:
+        self.chapters_view.notes_panel.set_story(self.document.story)  # positions need the loaded text
+        code = self.document.story.document_settings.get(SPELLING_SETTING, self.settings.spelling_language)
+        self.chapters_view.spelling.set_language(code if isinstance(code, str) else "")
+        self.manuscript_editor.document().setModified(False)
+        self._loading_story = False
+
+    def _story_load_cancelled(self) -> None:
+        self._loading_story = False
+        name = self.document.display_name
+        self.document.new()
+        self.statusBar().showMessage(f"Opening {name} was cancelled", 5000)
+
+    def _show_word_count(self, words: int) -> None:
+        if words < 0:
+            self.word_count_label.setText("counting words…")
+        else:
+            self.word_count_label.setText(f"{QLocale().toString(words)} {'word' if words == 1 else 'words'}")
+
+    def _show_page_count(self, pages: int, final: bool) -> None:
+        text = f"{QLocale().toString(pages)} {'page' if pages == 1 else 'pages'}"
+        self.page_count_label.setText(text if final else f"about {text}…")
+
+    def _store_views_into_story(self) -> None:
+        story = self.document.story
+        story.manuscript_html = self.manuscript_editor.toHtml()
+        self.chapters_view.note_marks.store_into(story.notes)
+        story.document_settings[CURSOR_SETTING] = self.manuscript_editor.textCursor().position()
+        story.document_settings[ZOOM_SETTING] = self.manuscript_editor.zoom_percent
+        story.document_settings[SPELLING_SETTING] = self.chapters_view.spelling.code
+
+    def _update_title(self) -> None:
+        read_only = self.document.read_only
+        self.setWindowTitle(f"{self.document.display_name}{' [read-only]' if read_only else ''}[*]")
+        self.setWindowModified(self.document.modified)
+        self._apply_read_only()
+
+    def set_read_only(self, read_only: bool) -> None:
+        """File → Read-only. Switching it on with unsaved changes asks about them first."""
+        if read_only and not self.maybe_save():
+            self.read_only_action.setChecked(False)
+            return
+        self.document.read_only = read_only
+        self._update_title()
+        self.statusBar().showMessage("Read-only: nothing can be changed" if read_only
+                                     else "You can edit the story again", 4000)
+
+    def _apply_read_only(self) -> None:
+        read_only = self.document.read_only
+        self.read_only_action.setChecked(read_only)
+        self.save_action.setEnabled(not read_only)
+        self.read_only_label.setVisible(read_only)
+        self.chapters_view.set_read_only(read_only)
+        self.characters_view.set_read_only(read_only)
+        for key in ("places", "events", "inspirations"):
+            self.boards[key].set_read_only(read_only)
+        self.timeline_view.set_read_only(read_only)
+
+    def maybe_save(self) -> bool:
+        """Asks about unsaved changes. False means the user cancelled."""
+        if not self.document.modified:
+            return True
+        answer = QMessageBox.question(
+            self,
+            "Unsaved changes",
+            f"Save changes to {self.document.display_name}?",
+            QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard
+            | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Save,
+        )
+        if answer == QMessageBox.StandardButton.Save:
+            return self.save_story()
+        return answer == QMessageBox.StandardButton.Discard
+
+    def new_story(self) -> None:
+        if self.maybe_save():
+            self.document.new()
+            self.statusBar().showMessage("New story", 3000)
+
+    def open_story(self, read_only: bool = False) -> None:
+        if not self.maybe_save():
+            return
+        path = self.ask_open_path()
+        if path:
+            self.open_path(path, read_only=read_only)
+
+    def open_path(self, path: str, read_only: bool = False) -> bool:
+        """Opens without asking about unsaved changes; the caller does that."""
+        try:
+            self.document.open(path, read_only=read_only)
+        except BirchFileError as error:
+            QMessageBox.critical(self, "Cannot open story", str(error))
+            if not Path(path).exists():
+                self.settings.remove_recent_file(str(Path(path).resolve()))
+            return False
+        self._remember_path()
+        self.statusBar().showMessage(f"Opened {self.document.display_name}"
+                                     f"{' read-only' if read_only else ''}", 3000)
+        return True
+
+    def save_story(self) -> bool:
+        if self.document.path is None or self.document.read_only:
+            return self.save_story_as()
+        return self._save_to(None)
+
+    def save_story_as(self) -> bool:
+        path = self.ask_save_path()
+        return self._save_to(path) if path else False
+
+    def _save_to(self, path: str | None) -> bool:
+        try:
+            self.document.save(path)
+        except BirchFileError as error:
+            QMessageBox.critical(self, "Cannot save story", str(error))
+            return False
+        self._remember_path()
+        self.statusBar().showMessage(f"Saved {self.document.display_name}", 3000)
+        return True
+
+    def autosave(self) -> None:
+        if self.document.read_only:
+            return
+        if not (self.settings.autosave_enabled and self.document.modified and self.document.path):
+            return
+        try:
+            self.document.save()
+        except BirchFileError as error:
+            self.statusBar().showMessage(f"Autosave failed: {error}")
+            return
+        self.statusBar().showMessage(f"Autosaved at {QTime.currentTime().toString('HH:mm')}", 5000)
+
+    def _remember_path(self) -> None:
+        if self.document.path:
+            self.settings.add_recent_file(str(self.document.path))
+            self.settings.last_directory = str(self.document.path.parent)
+
+    def _fill_recent_menu(self) -> None:
+        self.recent_menu.clear()
+        recent = self.settings.recent_files
+        for path in recent:
+            action = self.recent_menu.addAction(path)
+            action.triggered.connect(lambda _checked=False, chosen=path: self._open_recent(chosen))
+        if not recent:
+            self.recent_menu.addAction("No recent stories").setEnabled(False)
+        self.recent_menu.addSeparator()
+        clear = self.recent_menu.addAction("Clear list")
+        clear.setEnabled(bool(recent))
+        clear.triggered.connect(self.settings.clear_recent_files)
+
+    def _open_recent(self, path: str) -> None:
+        if self.maybe_save():
+            self.open_path(path)
+
+    def export_story(self, key: str) -> bool:
+        """Exports the manuscript (not the boards) in the background; the story itself stays as it is.
+        False if nothing was started (cancelled dialog, unwritable target)."""
+        path = self.ask_export_path(key)
+        if not path:
+            return False
+        export_format = format_by_key(key)
+        target = with_extension(path, export_format).resolve()
+        try:
+            check_writable(target)
+        except ExportError as error:
+            QMessageBox.critical(self, "Cannot export", str(error))
+            return False
+        font = self.settings.editor_font
+        self.export_job = ExportProcess(
+            self.manuscript_editor.toHtml(), key, target, font.family(), font.pointSizeF(),
+            self.story_title(),
+            self.manuscript_editor.document().defaultStyleSheet(), self)
+        self.export_job.finished.connect(self._export_finished)
+        self.export_job.failed.connect(lambda message: QMessageBox.critical(self, "Cannot export", message))
+        self.export_job.cancelled.connect(lambda: self.statusBar().showMessage("Export cancelled", 4000))
+        waiter = Waiter(self, f"Exporting {export_format.label}…", self.export_job)
+        self.export_job.start()
+        waiter.arm()
+        self.statusBar().showMessage(f"Exporting to {target}…")
+        return True
+
+    def _export_finished(self, written: Path) -> None:
+        self.settings.last_export_directory = str(written.parent)
+        self.statusBar().showMessage(f"Exported to {written}", 5000)
+
+    def story_title(self) -> str:
+        if self.document.story.title:
+            return self.document.story.title
+        return self.document.path.stem if self.document.path else "Untitled"
+
+    def ask_export_path(self, key: str) -> str:
+        export_format = format_by_key(key)
+        directory = self.settings.last_export_directory or self.settings.last_directory
+        start = str(Path(directory) / f"{self.story_title()}{export_format.extension}")
+        path, _ = QFileDialog.getSaveFileName(
+            self, f"Export as {export_format.label}", start, export_format.file_filter
+        )
+        return path
+
+    def ask_open_path(self) -> str:
+        path, _ = QFileDialog.getOpenFileName(self, "Open story", self.settings.last_directory, FILE_FILTER)
+        return path
+
+    def ask_save_path(self) -> str:
+        start = str(self.document.path) if self.document.path else self.settings.last_directory
+        path, _ = QFileDialog.getSaveFileName(self, "Save story", start, FILE_FILTER)
+        return path
+
+    # --- spelling -------------------------------------------------------------
+
+    def _fill_spelling_menu(self) -> None:
+        self.spelling_menu.clear()
+        group = QActionGroup(self.spelling_menu)
+        current = self.chapters_view.spelling.code
+        choices = [("", "Off")] + [(item.code, item.name if item.installed() else f"{item.name} (download…)")
+                                   for item in LANGUAGES]
+        for code, label in choices:
+            action = self.spelling_menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(code == current)
+            group.addAction(action)
+            action.triggered.connect(lambda _checked=False, chosen=code: self.choose_spelling_language(chosen))
+
+    def choose_spelling_language(self, code: str) -> None:
+        """For this story (saved with it) and as the default for new stories."""
+        item = language(code) if code else None
+        if item is not None and not item.installed():
+            self._download_dictionary(item)
+            return
+        self.chapters_view.spelling.set_language(code)
+        self.settings.spelling_language = code
+        self.document.story.document_settings[SPELLING_SETTING] = code
+        self.document.set_modified(True)
+
+    def _download_dictionary(self, item: Language) -> None:
+        answer = QMessageBox.question(
+            self, "Download dictionary",
+            f"The {item.name} dictionary isn't installed yet. Download it (a few MB) from the LibreOffice "
+            "dictionary collection on GitHub?\n\nIt is stored in Birch's own data folder.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.dictionary_download = DictionaryDownload(item, parent=self)
+        self.dictionary_download.finished.connect(lambda done: self.choose_spelling_language(done.code))
+        self.dictionary_download.failed.connect(
+            lambda message: QMessageBox.critical(self, "Download failed", message))
+        waiter = Waiter(self, f"Downloading the {item.name} dictionary…", self.dictionary_download)
+        self.dictionary_download.start()
+        waiter.arm()
+
+    # --- translation ---------------------------------------------------------------
+
+    def translate_selection(self) -> None:
+        cursor = self.manuscript_editor.textCursor()
+        text = cursor.selectedText().replace("\u2029", "\n").replace("\u2028", "\n").strip()
+        if not text:
+            self.statusBar().showMessage("Select the text to translate first.", 4000)
+            return
+        service = self.settings.translate_service
+        if not self.settings.translation_notice_accepted and not self.confirm_translation(service, len(text)):
+            return
+        spelling = language(self.chapters_view.spelling.code)
+        source = spelling.translation_code if spelling is not None else "en"
+        target = self.settings.translate_target
+        if target == source:
+            target = "sk" if source == "en" else "en"
+
+        def make_translator(text: str, source: str, target: str) -> Translator:
+            return Translator(text, source, target, service, self.settings.translate_server_url,
+                              self.settings.translate_api_key)
+
+        name = "MyMemory" if service == MYMEMORY else "your LibreTranslate server"
+        self.translation_popup = TranslationPopup(text, cursor, source, target, make_translator, name, self,
+                                                  read_only=self.document.read_only)
+        self.translation_popup.show()
+
+    def confirm_translation(self, service: str, characters: int) -> bool:
+        """Once, before the first translation: what leaves the computer and where it goes."""
+        where = (f"MyMemory ({SERVICE_HOSTS[MYMEMORY]})" if service == MYMEMORY
+                 else f"your LibreTranslate server ({self.settings.translate_server_url or 'not set yet'})")
+        box = QMessageBox(QMessageBox.Icon.Information, "Translate selection",
+                          f"To translate, Birch sends the selected text ({characters} characters) to {where}. "
+                          "Nothing else leaves your computer: not the rest of the story, not its name, "
+                          "not who you are.\n\nContinue?",
+                          QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel, self)
+        remember = QCheckBox("Don't ask again")
+        box.setCheckBox(remember)
+        if box.exec() != QMessageBox.StandardButton.Ok:
+            return False
+        if remember.isChecked():
+            self.settings.translation_notice_accepted = True
+        return True
+
+    # --- settings ---------------------------------------------------------
 
     def apply_settings(self) -> None:
         theme = self.settings.theme
@@ -167,7 +634,18 @@ class MainWindow(QMainWindow):
             apply_theme(application, theme)
         self._style_section_list()
         self.theme_actions[theme].setChecked(True)
-        self.manuscript_editor.setFont(self.settings.editor_font)
+        self.manuscript_editor.set_base_font(self.settings.editor_font)
+        self.chapters_view.set_delimiter_style(self.settings.delimiter_style)
+        self.chapters_view.set_page_options(
+            self.settings.page_view, self.settings.scroll_by_page, self.settings.pages_side_by_side)
+        self.page_count_label.setVisible(self.settings.page_view)
+        if self.settings.autosave_enabled:
+            self.autosave_timer.start(self.settings.autosave_minutes * 60 * 1000)
+        else:
+            self.autosave_timer.stop()
+
+    def _set_page_view(self, enabled: bool) -> None:
+        self.settings.page_view = enabled
 
     def _set_theme(self, theme: str) -> None:
         self.settings.theme = theme
@@ -188,6 +666,13 @@ class MainWindow(QMainWindow):
 
     def open_settings(self) -> None:
         SettingsDialog(self.settings, self).exec()
+
+    def show_shortcuts(self) -> None:
+        if self.shortcuts_dialog is None:
+            self.shortcuts_dialog = ShortcutsDialog(self.menuBar(), self)
+        self.shortcuts_dialog.show()
+        self.shortcuts_dialog.raise_()
+        self.shortcuts_dialog.filter_edit.setFocus()
 
     def show_about(self) -> None:
         about = QMessageBox(self)
@@ -213,6 +698,9 @@ class MainWindow(QMainWindow):
             self.restoreState(state)
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        if not self.maybe_save():
+            event.ignore()
+            return
         self.settings.save_window(self.saveGeometry(), self.saveState())
         self.settings.sync()
         super().closeEvent(event)
