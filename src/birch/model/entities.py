@@ -43,6 +43,17 @@ class Place:
 
 
 @dataclass
+class Technology:
+    """An idea for a device, machine, method or invention; it may or may not end up in the story."""
+
+    name: str = ""
+    description: str = ""
+    picture: str = ""
+    gallery: list[GalleryPicture] = field(default_factory=list)
+    id: str = field(default_factory=new_id)
+
+
+@dataclass
 class Event:
     title: str = ""
     rough_time: str = ""
@@ -62,7 +73,7 @@ class Inspiration:
     link: str = ""
     picture: str = ""
     gallery: list[GalleryPicture] = field(default_factory=list)
-    promoted_to: str = ""  # id of the character, place or event made from it
+    promoted_to: str = ""  # id of the character, place, technology or event made from it
     id: str = field(default_factory=new_id)
 
 
@@ -77,13 +88,15 @@ class Note:
     character_ids: list[str] = field(default_factory=list)
     place_ids: list[str] = field(default_factory=list)
     event_ids: list[str] = field(default_factory=list)
+    technology_ids: list[str] = field(default_factory=list)
     inspiration_ids: list[str] = field(default_factory=list)
     check: bool = False  # the Story check looks at it (e.g. “these two should know each other by now”)
     color: str = ""  # “#rrggbb”, its marker in the text; "" = not given yet
     id: str = field(default_factory=new_id)
 
     def links(self) -> list[str]:
-        return [*self.character_ids, *self.place_ids, *self.event_ids, *self.inspiration_ids]
+        return [*self.character_ids, *self.place_ids, *self.technology_ids, *self.event_ids,
+                *self.inspiration_ids]
 
 
 @dataclass

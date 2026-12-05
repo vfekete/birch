@@ -27,7 +27,9 @@ def test_every_section_has_a_view(qtbot, settings):
     assert window.section_stack.widget(0) is window.chapters_view
     assert window.chapters_view.editor is window.manuscript_editor
     assert window.section_stack.widget(1) is window.characters_view
-    assert window.section_stack.widget(4) is window.timeline_view
+    assert window.section_stack.widget(3) is window.boards["technologies"]
+    assert window.section_stack.widget(5) is window.timeline_view
+    assert [section.title for section in SECTIONS][2:4] == ["Places", "Technology"]
 
 
 def test_section_list_fits_longest_title(qtbot, settings):

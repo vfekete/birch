@@ -4,19 +4,20 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from birch.model.entities import Character, Event, GalleryPicture, Inspiration, Note, Place, Relationship
+from birch.model.entities import Character, Event, GalleryPicture, Inspiration, Note, Place, Relationship, Technology
 from birch.model.serialization import from_dict, to_dict
 from birch.model.timeline import Timeline
 
 ENTITY_TYPES = {
     "characters": Character,
     "places": Place,
+    "technologies": Technology,
     "events": Event,
     "inspirations": Inspiration,
     "relationships": Relationship,
     "notes": Note,
 }
-WITH_GALLERY = ("characters", "places", "inspirations")
+WITH_GALLERY = ("characters", "places", "technologies", "inspirations")
 
 
 @dataclass
@@ -25,6 +26,7 @@ class Story:
     manuscript_html: str = ""
     characters: list[Character] = field(default_factory=list)
     places: list[Place] = field(default_factory=list)
+    technologies: list[Technology] = field(default_factory=list)
     events: list[Event] = field(default_factory=list)
     inspirations: list[Inspiration] = field(default_factory=list)
     relationships: list[Relationship] = field(default_factory=list)
@@ -44,7 +46,7 @@ class Story:
 
     def find(self, entity_id: str | None) -> tuple[str, object] | tuple[None, None]:
         """(list name such as "places", entity) for any board entity."""
-        for key in ("characters", "places", "events", "inspirations"):
+        for key in ("characters", "places", "technologies", "events", "inspirations"):
             for item in getattr(self, key):
                 if item.id == entity_id:
                     return key, item
@@ -82,6 +84,11 @@ class Story:
                     node.place_id = None
         self._forget(removed)
 
+    def remove_technology(self, technology_id: str) -> None:
+        removed = next((item for item in self.technologies if item.id == technology_id), None)
+        self.technologies = [item for item in self.technologies if item.id != technology_id]
+        self._forget(removed)
+
     def remove_event(self, event_id: str) -> None:
         removed = self.event(event_id)
         self.events = [item for item in self.events if item.id != event_id]
@@ -104,7 +111,7 @@ class Story:
         if removed is None:
             return
         for note in self.notes:
-            for key in ("character_ids", "place_ids", "event_ids", "inspiration_ids"):
+            for key in ("character_ids", "place_ids", "technology_ids", "event_ids", "inspiration_ids"):
                 setattr(note, key, [item for item in getattr(note, key) if item != removed.id])
         # Its pictures aren't written with the next save (see used_pictures); another entity may share one.
         for inspiration in self.inspirations:

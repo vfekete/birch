@@ -216,6 +216,20 @@ def test_side_by_side_when_zoomed_out(view):
     assert pages.columns() == 1
 
 
+def test_a_short_story_is_centred_side_by_side(view):
+    """A wide window has room for two pages, but an empty story has one: it sits in the middle."""
+    pages = view.page_view
+    view.editor.set_zoom(30)
+    view.editor.setHtml("<p>Short.</p>")
+    view.run_pending_layout()
+    assert pages.paginator.estimated_page_count() == 1
+    assert pages.columns() == 1
+    width, _ = pages.page_size_on_screen()
+    left = pages.page_origin(0).x()
+    right = pages.viewport().width() - (left + width)
+    assert abs(left - right) <= 1
+
+
 def test_click_places_cursor_on_the_right_page(view, qtbot):
     pages = view.page_view
     view.editor.set_zoom(30)
