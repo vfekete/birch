@@ -208,3 +208,14 @@ def test_story_check_in_the_window(qtbot, window):
     assert panel._outdated  # checked again once it's visible
     window.show_section("chapters")
     assert not panel._outdated
+
+
+def test_story_check_keeps_the_text_width(chapters_view):
+    """Opening it must not re-wrap the manuscript (seconds for a very long one)."""
+    width = chapters_view.editor.viewport().width()
+    chapters_view.actions["story_check"].trigger()
+    assert chapters_view.story_check.isVisible()
+    assert chapters_view.editor.viewport().width() == width
+    chapters_view.story_check.closed.emit()
+    assert not chapters_view.actions["story_check"].isChecked()
+    assert chapters_view.left_tabs.currentWidget() is chapters_view.chapter_panel

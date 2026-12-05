@@ -3,6 +3,30 @@
 An editor that helps you catch and hold a story: the manuscript next to
 characters, places, events, inspirations and timelines, all in one file.
 
+## What's inside
+
+- **Chapters**: the manuscript with a chapter list, search and replace, a
+  minimap, page view (each chapter on a new page), spellcheck in several
+  languages, translation of a selection, and export to PDF, ODT, DOCX and
+  Markdown.
+- **Characters**: cards with a form, relationships, and a relationships
+  graph.
+- **Places, Events, Inspirations**: boards of cards; inspirations can be
+  turned into a character, place or event.
+- **Timeline**: boxes placed in time on named lanes, “leads to” arrows,
+  several variants to compare, and a chapters graph showing which chapter
+  tells which event.
+- **Story check** (Ctrl+Shift+K): who is mentioned where, who met whom
+  when, who knows what, and warnings. Rule-based, nothing leaves the
+  computer (only Translate sends the text you select, after asking).
+
+Help → Keyboard shortcuts (F1) lists every shortcut and mouse gesture.
+
+To look around with a real book: `./run.sh tests/mock-data/dracula.birch`
+(see [tests/mock-data/README.md](tests/mock-data/README.md)).
+
+## Running and building
+
 - Run: `./run.sh`
 - Preview the splash only: `./run-splash.sh` (click to close)
 - Build a single-file binary: `./build.sh` → `dist/birch-X.Y.Z`

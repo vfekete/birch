@@ -2,6 +2,21 @@
 
 Follows [semantic versioning](https://semver.org).
 
+## 1.0.0 — Polish
+- Help → Keyboard shortcuts (F1): every shortcut from the menus and every
+  mouse gesture (graphs, timeline, boards), with a filter. A test makes
+  sure no two actions share a shortcut.
+- Performance pass on a 3.6-million-word manuscript; the longest pause of
+  the window for everyday actions is now about 0.15 s (opening, page
+  view), except Save (about 0.4 s for the whole text).
+  - Typing right after the text width changed (window resized, panel
+    opened) used to freeze the window for up to 2 s while the text was
+    laid out again; the keys now wait and are typed as soon as it's done.
+  - The Story check is now a tab beside the chapter list, so opening it no
+    longer changes the width of the text (which re-wrapped everything).
+- README: what Birch does and how to try it with the Dracula story.
+- Packaging checked on a clean home folder.
+
 ## 0.10.0 — Story check
 - Story check panel beside the manuscript (toolbar “Story check”, View
   menu, Ctrl+Shift+K). Rule-based: no AI, nothing leaves the computer;

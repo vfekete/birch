@@ -6,6 +6,7 @@ from PySide6.QtCore import QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QKeyEvent, QKeySequence, QTextCursor, QTextDocument
 from PySide6.QtWidgets import (
     QApplication,
+    QTabWidget,
     QComboBox,
     QHBoxLayout,
     QMenu,
@@ -86,8 +87,17 @@ class ChaptersView(QWidget):
         self._create_actions()
         self.toolbar = self._create_toolbar()
 
+        # The Story check shares the chapter list's column: opening it must not change the text's
+        # width, which would re-wrap the whole manuscript (seconds for a very long one).
+        self.story_check = StoryCheckPanel(self.document, lambda: list(self.chapter_index.titles))
+        self.left_tabs = QTabWidget()
+        self.left_tabs.setDocumentMode(True)
+        self.left_tabs.addTab(self.chapter_panel, "Chapters")
+        self.left_tabs.addTab(self.story_check, "Story check")
+        self.left_tabs.currentChanged.connect(
+            lambda index: self.actions["story_check"].setChecked(self.left_tabs.widget(index) is self.story_check))
         left = QSplitter(Qt.Orientation.Vertical)
-        left.addWidget(self.chapter_panel)
+        left.addWidget(self.left_tabs)
         left.addWidget(self.search_panel)
         left.setChildrenCollapsible(False)
 
@@ -101,13 +111,9 @@ class ChaptersView(QWidget):
         self.splitter = QSplitter()
         self.splitter.addWidget(left)
         self.splitter.addWidget(editor_area)
-        self.story_check = StoryCheckPanel(self.document, lambda: list(self.chapter_index.titles))
-        self.story_check.hide()
-        self.splitter.addWidget(self.story_check)
         self.splitter.setStretchFactor(0, 0)
         self.splitter.setStretchFactor(1, 1)
-        self.splitter.setStretchFactor(2, 0)
-        self.splitter.setSizes([220, 800, 340])
+        self.splitter.setSizes([300, 800])
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -134,6 +140,8 @@ class ChaptersView(QWidget):
         self.editor.cursorPositionChanged.connect(self._update_current_chapter)
         self.editor.cursorPositionChanged.connect(self._update_format_state)
         self.editor.before_long_jump = self._before_long_jump
+        self._held_keys: list[QKeyEvent] = []
+        self.editor.hold_key = self._hold_key_while_laying_out
         self.spelling = Spelling(self)
         self.editor.spelling = self.spelling
         self.editor.context_menu_hook = self.show_context_menu
@@ -159,7 +167,7 @@ class ChaptersView(QWidget):
         panel.new_chapter_requested.connect(self.new_chapter)
         self.search_panel.hit_activated.connect(self.select_range)
         self.search_panel.closed.connect(self.focus_text)
-        self.story_check.closed.connect(lambda: self.actions["story_check"].setChecked(False))
+        self.story_check.closed.connect(lambda: self.show_story_check(False))
         self.story_check.open_requested.connect(self.open_requested)
         self.story_check.jump_requested.connect(lambda position: self.select_range(position, position))
         self.refresh_chapters()
@@ -245,6 +253,7 @@ class ChaptersView(QWidget):
         self.editor.zoom_changed.connect(
             lambda percent: self.actions["zoom_reset"].setText(f"{percent} %"))
         self.actions["zoom_reset"].setText("100 %")
+        self.actions["zoom_reset"].setProperty("overview_name", "Reset zoom")  # see shortcuts_dialog
         return toolbar
 
     def _update_format_state(self) -> None:
@@ -406,7 +415,22 @@ class ChaptersView(QWidget):
             on_finished=lambda _result: QApplication.sendEvent(self.editor, key))
         return True
 
+    def _hold_key_while_laying_out(self, event: QKeyEvent) -> bool:
+        """While the text is laid out again after a width change, an edit would make Qt finish the
+        layout at once (seconds for a long manuscript). Keep the keys and type them afterwards."""
+        if self._layout_task is None or not self._layout_task.running:
+            return False
+        self._held_keys.append(QKeyEvent(event.type(), event.key(), event.modifiers(), event.text(),
+                                         event.isAutoRepeat(), event.count()))
+        return True
+
+    def _type_held_keys(self) -> None:
+        keys, self._held_keys = self._held_keys, []
+        for key in keys:
+            QApplication.sendEvent(self.editor, key)
+
     def _return_to(self, anchor: tuple[int, float]) -> None:
+        QTimer.singleShot(0, self._type_held_keys)  # after the place is restored
         self._anchor = None
         self._lay_out_the_rest()
         position, screen_y = anchor
@@ -437,6 +461,7 @@ class ChaptersView(QWidget):
     def _forget_place(self) -> None:
         if not self._replacing_layout:
             self._anchor = None
+            self._type_held_keys()
 
     def run_pending_layout(self) -> None:
         """Finishes a running relayout at once (tests, loading)."""
@@ -642,7 +667,7 @@ class ChaptersView(QWidget):
         self.search_panel.open_panel(selected if " " not in selected else "", focus_replace=replace)
 
     def show_story_check(self, shown: bool) -> None:
-        self.story_check.setVisible(shown)
+        self.left_tabs.setCurrentWidget(self.story_check if shown else self.chapter_panel)
         if shown:
             self.story_check.set_chapter(self.chapter_index.index_at(self.editor.textCursor().position()))
         else:

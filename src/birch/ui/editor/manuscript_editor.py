@@ -60,6 +60,7 @@ class ManuscriptEditor(QTextEdit):
         self.cursorPositionChanged.connect(self.match_typing_format_to_paragraph)
         self.document().contentsChanged.connect(self.match_typing_format_to_paragraph)
         self.before_long_jump = None  # set by the Chapters view; returns True if it takes the key
+        self.hold_key = None  # set by the Chapters view; returns True if it keeps the key for later
         self.spelling = None  # set by the Chapters view
         self.context_menu_hook = None  # (document position, global position), set by the Chapters view
 
@@ -304,6 +305,8 @@ class ManuscriptEditor(QTextEdit):
         self.textCursor().removeSelectedText()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
+        if self.hold_key is not None and self.hold_key(event):
+            return
         if event.key() == Qt.Key.Key_Escape and self.textCursor().hasSelection():
             cursor = self.textCursor()
             cursor.clearSelection()

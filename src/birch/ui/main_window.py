@@ -35,6 +35,7 @@ from birch.ui.editor.chapters_view import ChaptersView
 from birch.storage.birch_file import FILE_EXTENSION, BirchFileError
 from birch.settings import THEME_DARK, THEME_LIGHT, THEME_SYSTEM, Settings
 from birch.ui.settings_dialog import SettingsDialog
+from birch.ui.shortcuts_dialog import ShortcutsDialog
 from birch.services.dictionaries import LANGUAGES, DictionaryDownload, Language, language
 from birch.services.translate import MYMEMORY, SERVICE_HOSTS, Translator
 from birch.ui.tasks import Waiter
@@ -268,6 +269,9 @@ class MainWindow(QMainWindow):
         tools_menu.addAction(settings_action)
 
         help_menu = self.menuBar().addMenu("&Help")
+        self.shortcuts_action = self._add_action(help_menu, "&Keyboard shortcuts…", QKeySequence.StandardKey.HelpContents,
+                                                 self.show_shortcuts)
+        self.shortcuts_dialog: ShortcutsDialog | None = None
         about_action = QAction(f"&About {APP_NAME}", self)
         about_action.triggered.connect(self.show_about)
         help_menu.addAction(about_action)
@@ -620,6 +624,13 @@ class MainWindow(QMainWindow):
 
     def open_settings(self) -> None:
         SettingsDialog(self.settings, self).exec()
+
+    def show_shortcuts(self) -> None:
+        if self.shortcuts_dialog is None:
+            self.shortcuts_dialog = ShortcutsDialog(self.menuBar(), self)
+        self.shortcuts_dialog.show()
+        self.shortcuts_dialog.raise_()
+        self.shortcuts_dialog.filter_edit.setFocus()
 
     def show_about(self) -> None:
         about = QMessageBox(self)

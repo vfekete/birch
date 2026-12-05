@@ -451,3 +451,19 @@ def test_layout_changes_never_mark_the_story_modified(qtbot, settings, tmp_path,
         window.document.set_modified(False)
         window.close()
         window.deleteLater()
+
+
+def test_keys_typed_while_laying_out_wait_their_turn(qtbot):
+    from types import SimpleNamespace
+
+    from PySide6.QtTest import QTest
+    view = ChaptersView()
+    qtbot.addWidget(view)
+    view.show()
+    view.editor.setPlainText("text")
+    view._layout_task = SimpleNamespace(running=True)  # a relayout after a width change
+    QTest.keyClicks(view.editor, "ab")
+    assert view.document.toPlainText() == "text" and len(view._held_keys) == 2
+    view._layout_task = SimpleNamespace(running=False)
+    view._type_held_keys()
+    assert view.document.toPlainText() == "abtext"
