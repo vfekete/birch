@@ -49,11 +49,11 @@ def with_extension(path: str | Path, export_format: ExportFormat) -> Path:
 
 
 def export_manuscript(source: QTextDocument, path: str | Path, key: str, *, font: QFont,
-                      delimiter_style: str, title: str, progress: Progress | None = None) -> Path:
+                      title: str, progress: Progress | None = None) -> Path:
     """Writes the manuscript and returns the path actually written. Raises ExportError."""
     export_format = format_by_key(key)
     path = with_extension(path, export_format).resolve()
-    document = export_document(source, font, delimiter_style)
+    document = export_document(source, font)
     document.setMetaInformation(QTextDocument.MetaInformation.DocumentTitle, title)
     if key == "pdf":
         write_pdf(document, path, title, progress)

@@ -10,7 +10,7 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml.ns import qn
 from docx.shared import Pt, RGBColor
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QFont, QTextBlock, QTextDocument, QTextListFormat
+from PySide6.QtGui import QFont, QTextBlock, QTextDocument, QTextFormat, QTextListFormat
 
 from birch import APP_NAME, __version__
 from birch.export.prepare import HEADING_SCALE, blocks
@@ -92,6 +92,8 @@ def _add_block(output, block: QTextBlock) -> None:
         paragraph.paragraph_format.space_before = Pt(block_format.topMargin() * PX_TO_PT)
     if block_format.bottomMargin() or level:
         paragraph.paragraph_format.space_after = Pt(block_format.bottomMargin() * PX_TO_PT)
+    if block_format.pageBreakPolicy() & QTextFormat.PageBreakFlag.PageBreak_AlwaysBefore:
+        paragraph.paragraph_format.page_break_before = True  # a chapter starts a new page
     for item in block:
         fragment = item.fragment()
         char_format = fragment.charFormat()

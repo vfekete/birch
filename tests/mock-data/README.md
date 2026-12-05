@@ -14,10 +14,10 @@ Birch's parts:
 - Every dated entry (154) is an event: date, narrator, chapter, place, the
   characters it mentions, and the first sentences as notes.
 - Timeline “As dated”: days from 3 May 1893 (the book gives no year; 1893
-  fits), lanes by narrator (Jonathan, Mina, Lucy, Seward, Van Helsing,
+  fits), named lanes by narrator (Jonathan, Mina, Lucy, Seward, Van Helsing,
   Arthur, Quincey, others), arrows to each narrator's next entry in the
-  same chapter. “By place”: the same boxes with lanes by place, to try
-  Compare with.
+  same chapter. “By place”: the same boxes with lanes named by place, to
+  try Compare with.
 - The character and place descriptions are short summaries written for
   this file; places and characters are found by name, so a few are missed
   or approximate.

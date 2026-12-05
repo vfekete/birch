@@ -243,6 +243,7 @@ def build_timelines(events: list[Event], characters: list[Character], places: li
     nodes.append(TimelineNode(title="A long storm", start=3, end=11, lane=4, place_id=places[6].id))
     nodes.append(TimelineNode(title="Hour-long talk", start=6.25, end=6.3, lane=5))
     main.nodes = nodes
+    main.lane_names = ["Anna", "Ben", "", "Clara and the others", "Weather"]  # lane 2 unnamed
     main.edges = [TimelineEdge(nodes[index].id, nodes[index + 1].id, rng.choice(("", "", "leads to", "causes")))
                   for index in range(0, 11, 2)]
     main.edges.append(TimelineEdge(nodes[10].id, nodes[12].id, "remembers"))  # goes back in time

@@ -454,7 +454,7 @@ class MainWindow(QMainWindow):
         font = self.settings.editor_font
         self.export_job = ExportProcess(
             self.manuscript_editor.toHtml(), key, target, font.family(), font.pointSizeF(),
-            self.settings.delimiter_style, self.story_title(),
+            self.story_title(),
             self.manuscript_editor.document().defaultStyleSheet(), self)
         self.export_job.finished.connect(self._export_finished)
         self.export_job.failed.connect(lambda message: QMessageBox.critical(self, "Cannot export", message))

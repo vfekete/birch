@@ -391,8 +391,17 @@ def build_timelines(entries: list[Entry], events: list[Event], places: list[Plac
             by_date.edges.append(TimelineEdge(previous.id, node.id))  # the narrator's next entry
         last_of_narrator[entry.narrator] = (node, entry.chapter)
 
+    for item in CAST:
+        if item.lane >= 0:
+            by_date.set_lane_name(item.lane * 2, item.name)
+    by_date.set_lane_name(OTHERS_LANE * 2, "Newspapers, log, other letters")
+
     by_place = by_date.duplicate("By place")
+    by_place.lane_names = []
     lanes = {place.id: index * 2 for index, place in enumerate(places)}
+    for place in places:
+        by_place.set_lane_name(lanes[place.id], place.name)
+    by_place.set_lane_name(len(places) * 2, "No place")
     for node in sorted(by_place.nodes, key=lambda item: item.start):
         node.lane = -1  # out of the way while placing
     for node in sorted(by_place.nodes, key=lambda item: item.start):

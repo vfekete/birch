@@ -38,6 +38,8 @@ class SettingsDialog(QDialog):
         for style, label in DELIMITER_LABELS.items():
             self.delimiter_combo.addItem(label, style)
         self.delimiter_combo.setCurrentIndex(self.delimiter_combo.findData(settings.delimiter_style))
+        self.delimiter_combo.setToolTip("Drawn between chapters in the draft view. In page view and in "
+                                        "exports every chapter starts on a new page instead.")
 
         self.scrolling_combo = QComboBox()
         self.scrolling_combo.addItem("Smooth", False)

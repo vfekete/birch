@@ -9,7 +9,7 @@ You can open it with any ZIP tool to look inside or rescue content.
 | `manifest.json` | `format` (integer, currently `1`), `app_version`, `title`, `created`, `modified` (ISO 8601, UTC) |
 | `manuscript.html` | the whole manuscript as Qt rich-text HTML (chapters are headings inside it) |
 | `entities.json` | `characters`, `places`, `events`, `inspirations`, `relationships`: lists of objects with a stable `id` |
-| `timelines.json` | list of timeline variants, each with `name`, `unit` (`hour`, `day`, `week`, `month`, `year`), `start_date` (ISO date of time 1, or `""`), `nodes` (`title`, `start`, `end`, `lane`, `event_id`, `place_id`, `character_ids`, `notes`) and `edges` (`from_id`, `to_id`, `label`; “leads to”) |
+| `timelines.json` | list of timeline variants, each with `name`, `unit` (`hour`, `day`, `week`, `month`, `year`), `start_date` (ISO date of time 1, or `""`), `lane_names` (by lane number, `""` = unnamed), `nodes` (`title`, `start`, `end`, `lane`, `event_id`, `place_id`, `character_ids`, `notes`) and `edges` (`from_id`, `to_id`, `label`; “leads to”) |
 | `document_settings.json` | per-story settings, e.g. `cursor_position`, `created`, `character_positions` (where each character sits in the relationships graph: id → `[x, y]`), `timeline_variant` (id of the variant shown) |
 | `pictures/<name>` | pictures of characters, places and inspirations (JPEG, or PNG when transparent, at most 600 px a side), named by their `picture` field; pictures nobody uses aren't written |
 

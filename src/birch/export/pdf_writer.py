@@ -25,6 +25,7 @@ from PySide6.QtGui import (
     QTextCursor,
     QTextDocument,
     QTextDocumentFragment,
+    QTextFormat,
 )
 
 from birch import APP_NAME, __version__
@@ -60,7 +61,10 @@ def part_document(document: QTextDocument, start: int, end: int) -> QTextDocumen
     target = QTextCursor(part)
     first = document.findBlock(start)
     # A fragment doesn't carry its first block's format (a known Qt trait); set it on the target.
-    target.setBlockFormat(first.blockFormat())
+    # Without its page break: a part starts on a new page anyway, and Qt might add a blank one.
+    first_format = first.blockFormat()
+    first_format.setPageBreakPolicy(QTextFormat.PageBreakFlag.PageBreak_Auto)
+    target.setBlockFormat(first_format)
     target.setBlockCharFormat(first.charFormat())
     target.insertFragment(QTextDocumentFragment(cursor))
     return part

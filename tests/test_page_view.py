@@ -8,7 +8,6 @@ from PySide6.QtWidgets import QApplication
 from birch.export.prepare import export_document
 from birch.ui.editor.chapters_view import ChaptersView
 from birch.ui.editor.manuscript_editor import DEFAULT_STYLE_SHEET, ManuscriptEditor
-from birch.ui.editor.ornaments import DIAMONDS
 from birch.ui.editor.pages import Paginator, page_geometry
 from birch.ui.main_window import MainWindow
 from birch.ui.settings_dialog import SettingsDialog
@@ -82,6 +81,19 @@ def test_paginator_breaks_at_lines(qapp):
     assert_valid_breaks(document, paginator)
 
 
+def test_every_chapter_starts_a_page(qapp):
+    document = laid_out_document("<p>A preface.</p>" + long_html(4, 3))
+    paginator = Paginator(document, 5000)  # pages tall enough for a whole chapter
+    paginator.extend_all()
+    layout, block, heading_tops = document.documentLayout(), document.begin(), []
+    while block.isValid():
+        if block.blockFormat().headingLevel() == 1:
+            heading_tops.append(layout.blockBoundingRect(block).top())
+        block = block.next()
+    assert paginator.starts == [0.0] + heading_tops  # the preface has a page of its own
+    assert_valid_breaks(document, paginator)
+
+
 def test_paginator_is_lazy(qapp):
     document = laid_out_document(long_html(6, 12))
     paginator = Paginator(document, 500)
@@ -144,9 +156,9 @@ def test_reference_layout_ignores_zoom(editor):
 
 
 def test_export_ignores_page_view(editor):
-    draft = export_document(editor.document(), QFont("Serif", 12), DIAMONDS).toHtml()
+    draft = export_document(editor.document(), QFont("Serif", 12)).toHtml()
     editor.set_reference_width(600)
-    paged = export_document(editor.document(), QFont("Serif", 12), DIAMONDS)
+    paged = export_document(editor.document(), QFont("Serif", 12))
     assert paged.pageSize().height() < 0
     assert paged.toHtml() == draft
 

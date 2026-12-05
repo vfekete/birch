@@ -40,7 +40,7 @@ class ExportProcess(QObject):
     failed = Signal(str)
 
     def __init__(self, html: str, key: str, path: Path, font_family: str, font_size: float,
-                 delimiter_style: str, title: str, style_sheet: str, parent: QObject | None = None) -> None:
+                 title: str, style_sheet: str, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self.path = path
         self.running = False
@@ -50,7 +50,7 @@ class ExportProcess(QObject):
         self._job = self._folder / "job.json"
         self._job.write_text(json.dumps({
             "html": str(html_path), "key": key, "path": str(path), "font_family": font_family,
-            "font_size": font_size, "delimiter_style": delimiter_style, "title": title,
+            "font_size": font_size, "title": title,
             "style_sheet": style_sheet,
         }), encoding="utf-8")
         self._process = QProcess(self)
@@ -147,7 +147,7 @@ def run_worker(job_path: str) -> int:
             report(f"progress {2000 + done * 2000 // max(1, total)} 4000")
 
         written = export_manuscript(document, job["path"], job["key"], font=font,
-                                    delimiter_style=job["delimiter_style"], title=job["title"],
+                                    title=job["title"],
                                     progress=writing)
         report("progress 4000 4000")
         report(f"done {written}")

@@ -370,3 +370,59 @@ def test_timeline_section_follows_the_manuscript(qtbot, window):
     assert window.document.modified
     view.graph.open_requested.emit(story.events[0].id)
     assert window.boards["events"].current_entity is story.events[0]
+
+
+# --- lane names --------------------------------------------------------------------------------
+
+def test_lane_names_model():
+    _story, timeline, (first, second, third) = sample_story()
+    timeline.set_lane_name(2, "Weather")
+    assert timeline.lane_names == ["", "", "Weather"] and timeline.lane_name(7) == ""
+    timeline.insert_lane(1)
+    assert (first.lane, second.lane, third.lane) == (0, 2, 3)
+    assert timeline.lane_names == ["", "", "", "Weather"]
+    timeline.remove_lane(1)
+    assert (second.lane, timeline.lane_names) == (1, ["", "", "Weather"])
+    with pytest.raises(ValueError):
+        timeline.remove_lane(0)
+    timeline.set_lane_name(2, "")
+    assert timeline.lane_names == []  # trailing empty names are dropped
+    copy = timeline.duplicate("Alt")
+    timeline.set_lane_name(0, "Anna")
+    assert copy.lane_names == []
+
+
+def test_lane_names_are_typed_in_place(qtbot):
+    story, timeline, (first, _second, _third) = sample_story()
+    view = make_view(qtbot, story)
+    graph = view.graph
+    changes = []
+    graph.changed.connect(lambda: changes.append(1))
+    point = graph.mapFromScene(QPointF(graph.sceneRect().left() + 5, LANE_HEIGHT * 1.5))
+    assert graph.lane_at_view_point(point) == 1
+    QTest.mouseDClick(graph.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point)
+    editor = graph.lane_editor
+    assert editor is not None and editor.placeholderText() == "lane 2"
+    QTest.keyClicks(editor, "Mina")
+    QTest.keyClick(editor, Qt.Key.Key_Return)
+    assert timeline.lane_names == ["", "Mina"] and changes and graph.lane_editor is None
+
+    editor = graph.edit_lane_name(1)
+    editor.setText("Lucy")
+    QTest.keyClick(editor, Qt.Key.Key_Escape)
+    assert timeline.lane_names == ["", "Mina"]
+    assert len(timeline.nodes) == 3  # double-clicking the names column adds no box
+
+
+def test_lane_menu_inserts_and_removes_lanes(qtbot):
+    story, timeline, (first, second, third) = sample_story()
+    view = make_view(qtbot, story)
+    menu = view.graph.lane_menu(1)
+    actions = {action.text(): action for action in menu.actions()}
+    assert not actions["Remove this lane"].isEnabled()  # Letter is on lane 1
+    actions["Insert a lane above"].trigger()
+    assert (second.lane, third.lane) == (2, 3)
+    actions = {action.text(): action for action in view.graph.lane_menu(1).actions()}
+    assert actions["Remove this lane"].isEnabled()
+    actions["Remove this lane"].trigger()
+    assert (second.lane, third.lane) == (1, 2)

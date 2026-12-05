@@ -94,6 +94,11 @@ def frame_inset(device: QImage) -> float:
     return probe.documentLayout().blockBoundingRect(probe.begin()).left()
 
 
+def starts_page(block: QTextBlock) -> bool:
+    """A chapter heading begins a new page, unless nothing comes before it."""
+    return block.blockFormat().headingLevel() == CHAPTER_HEADING_LEVEL and block.previous().isValid()
+
+
 class Paginator(QObject):
     """Page breaks of a continuously laid out document: page k shows document y in [starts[k], end(k)).
 
@@ -196,6 +201,10 @@ class Paginator(QObject):
             if enough() or (deadline is not None and time.perf_counter() > deadline):
                 break
             rect = layout.blockBoundingRect(block)
+            if starts_page(block) and rect.top() > page_top:  # every chapter starts on a new page
+                page_top = rect.top()
+                self.starts.append(page_top)
+                self._start_blocks.append(block.blockNumber())
             if rect.bottom() > page_top + limit:  # only blocks that cross the page bottom are looked into
                 text_layout = block.layout()
                 for line_index in range(text_layout.lineCount()):
@@ -285,10 +294,11 @@ def paint_delimiters(painter: QPainter, document: QTextDocument, style: str, cli
                      color: QColor, font: QFont, page_range: tuple[float, float] | None = None) -> None:
     """Draws the chapter ornaments that fall into clip (document coordinates).
 
-    page_range (page view): an ornament that doesn't fit completely on the page
-    is skipped. That happens when a chapter starts at the top of a page; the
-    page break separates the chapters already.
+    page_range (page view): no ornaments at all. Every chapter starts on a new
+    page, and the page break separates the chapters already.
     """
+    if page_range is not None:
+        return
     if style not in DELIMITER_TEXT and style != LINE:
         return
     layout = document.documentLayout()
@@ -308,8 +318,7 @@ def paint_delimiters(painter: QPainter, document: QTextDocument, style: str, cli
             # The block rect starts below its top margin; the ornament sits in that margin.
             margin = max(block.blockFormat().topMargin(), 24.0)
             area = QRectF(rect.left(), rect.top() - margin, rect.width(), margin)
-            on_page = page_range is None or (area.top() >= page_range[0] and area.bottom() <= page_range[1])
-            if area.intersects(clip) and on_page:
+            if area.intersects(clip):
                 _paint_delimiter(painter, area, style, font)
         block = block.next()
 

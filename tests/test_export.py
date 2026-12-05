@@ -3,7 +3,7 @@ import zipfile
 
 import docx
 import pytest
-from PySide6.QtGui import QFont, QTextDocument
+from PySide6.QtGui import QFont, QTextDocument, QTextFormat
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtWidgets import QMessageBox
 
@@ -11,7 +11,6 @@ from birch.export import FORMATS, ExportError, export_manuscript
 from birch.export.prepare import export_document
 from birch.export.writers import TEXT_NS
 from birch.ui.editor.manuscript_editor import DEFAULT_STYLE_SHEET
-from birch.ui.editor.ornaments import ASTERISM, DIAMONDS, LINE, NONE
 from birch.ui.main_window import MainWindow
 
 MANUSCRIPT = (
@@ -34,8 +33,8 @@ def source(qapp):
     return document
 
 
-def export(source, tmp_path, key, style=DIAMONDS, name="story"):
-    return export_manuscript(source, tmp_path / name, key, font=FONT, delimiter_style=style, title="Tale")
+def export(source, tmp_path, key, name="story"):
+    return export_manuscript(source, tmp_path / name, key, font=FONT, title="Tale")
 
 
 def outline(document: QTextDocument) -> list[str]:
@@ -61,24 +60,16 @@ def odt_paragraphs(path) -> list[str]:
 
 # --- the prepared document -------------------------------------------------
 
-def test_delimiters_go_between_chapters_only(source):
-    assert outline(export_document(source, FONT, DIAMONDS)) == [
-        "H1:The River", "p:Anna walked to the cold river and it was quiet.", "p:* * *",
-        "p:Later the wind came.", "p:◆ ◆ ◆", "H1:The Forest", "H2:Morning", "p:Birds sang.",
-    ]
-
-
-@pytest.mark.parametrize("style, text", [(ASTERISM, "⁂"), (LINE, "———")])
-def test_delimiter_style_is_written_as_text(source, style, text):
-    assert f"p:{text}" in outline(export_document(source, FONT, style))
-
-
-def test_no_delimiter_style_adds_nothing(source):
-    assert outline(export_document(source, FONT, NONE)) == outline(source)
+def test_chapters_start_on_new_pages(source):
+    document = export_document(source, FONT)
+    assert outline(document) == outline(source)  # a page break instead of a delimiter paragraph
+    policies = [document.findBlockByNumber(number).blockFormat().pageBreakPolicy() for number in (0, 4, 5)]
+    always = QTextFormat.PageBreakFlag.PageBreak_AlwaysBefore
+    assert [bool(policy & always) for policy in policies] == [False, True, False]  # not the first chapter
 
 
 def test_headings_get_explicit_sizes(source):
-    document = export_document(source, FONT, DIAMONDS)
+    document = export_document(source, FONT)
     heading = next(iter(document.findBlockByNumber(0))).fragment()
     assert heading.charFormat().fontPointSize() == pytest.approx(24.0)  # 2x, as in the editor
     assert document.defaultFont().pointSizeF() == 12
@@ -86,7 +77,7 @@ def test_headings_get_explicit_sizes(source):
 
 def test_export_leaves_the_editor_document_alone(source):
     before = source.toHtml()
-    export_document(source, FONT, DIAMONDS)
+    export_document(source, FONT)
     assert source.toHtml() == before
     assert not source.isUndoAvailable()
 
@@ -98,9 +89,12 @@ def test_pdf_contains_headings_and_text(source, tmp_path):
     assert path.name == "story.pdf"
     pdf = QPdfDocument()
     assert pdf.load(str(path)) == QPdfDocument.Error.None_
-    text = "".join(pdf.getAllText(page).text() for page in range(pdf.pageCount()))
-    for expected in ("The River", "cold", "◆ ◆ ◆", "The Forest", "Morning", "Birds sang."):
-        assert expected in text
+    assert pdf.pageCount() == 2  # the second chapter starts on a new page
+    first, second = (pdf.getAllText(page).text() for page in range(2))
+    for expected in ("The River", "cold", "Later the wind came."):
+        assert expected in first
+    for expected in ("The Forest", "Morning", "Birds sang."):
+        assert expected in second and expected not in first
     assert pdf.metaData(QPdfDocument.MetaDataField.Title) == "Tale"
 
 
@@ -108,12 +102,14 @@ def test_odt_has_outline_headings(source, tmp_path):
     path = export(source, tmp_path, "odt")
     assert odt_paragraphs(path) == [
         "H1:The River", "p:Anna walked to the cold river and it was quiet.", "p:* * *",
-        "p:Later the wind came.", "p:◆ ◆ ◆", "H1:The Forest", "H2:Morning", "p:Birds sang.",
+        "p:Later the wind came.", "H1:The Forest", "H2:Morning", "p:Birds sang.",
     ]
     with zipfile.ZipFile(path) as archive:
         first = archive.infolist()[0]
         assert first.filename == "mimetype" and first.compress_type == zipfile.ZIP_STORED
-        assert b'fo:font-size="24pt"' in archive.read("content.xml")
+        content = archive.read("content.xml")
+        assert b'fo:font-size="24pt"' in content
+        assert content.count(b'fo:break-before="page"') == 1
     assert not (tmp_path / "story.odt.tmp").exists()
 
 
@@ -121,7 +117,7 @@ def test_odt_keeps_lists(qapp, tmp_path):
     document = QTextDocument()
     document.setHtml("<h1>One</h1><ul><li>first</li><li>second</li></ul><h1>Two</h1>")
     path = export(document, tmp_path, "odt")
-    assert odt_paragraphs(path) == ["H1:One", "p:first", "p:second", "p:◆ ◆ ◆", "H1:Two"]
+    assert odt_paragraphs(path) == ["H1:One", "p:first", "p:second", "H1:Two"]
 
 
 def test_docx_maps_headings_and_formatting(source, tmp_path):
@@ -129,13 +125,15 @@ def test_docx_maps_headings_and_formatting(source, tmp_path):
     output = docx.Document(str(path))
     assert [(p.style.name, p.text) for p in output.paragraphs] == [
         ("Heading 1", "The River"), ("Normal", "Anna walked to the cold river and it was quiet."),
-        ("Normal", "* * *"), ("Normal", "Later the wind came."), ("Normal", "◆ ◆ ◆"),
+        ("Normal", "* * *"), ("Normal", "Later the wind came."),
         ("Heading 1", "The Forest"), ("Heading 2", "Morning"), ("Normal", "Birds sang."),
     ]
+    assert [p.paragraph_format.page_break_before for p in output.paragraphs if p.style.name == "Heading 1"] \
+        == [None, True]
     runs = {run.text: run for run in output.paragraphs[1].runs}
     assert runs["cold"].italic and not runs["cold"].bold
     assert runs["quiet"].bold
-    assert output.paragraphs[4].alignment == docx.enum.text.WD_ALIGN_PARAGRAPH.CENTER
+    assert output.paragraphs[2].alignment == docx.enum.text.WD_ALIGN_PARAGRAPH.CENTER
     assert output.styles["Normal"].font.name == "DejaVu Serif"
     assert output.core_properties.title == "Tale"
 
@@ -151,7 +149,7 @@ def test_markdown(source, tmp_path):
     text = export(source, tmp_path, "markdown").read_text(encoding="utf-8")
     assert text.startswith("# The River\n")
     assert "*cold*" in text and "**quiet**" in text
-    assert "\n◆ ◆ ◆\n" in text
+    assert "◆" not in text
     assert "\n# The Forest\n" in text and "\n## Morning\n" in text
 
 
@@ -163,8 +161,7 @@ def test_extension_is_added_once(source, tmp_path):
 @pytest.mark.parametrize("key", [export_format.key for export_format in FORMATS])
 def test_unwritable_target_raises_export_error(source, tmp_path, key):
     with pytest.raises(ExportError):
-        export_manuscript(source, tmp_path / "missing" / "story", key, font=FONT,
-                          delimiter_style=DIAMONDS, title="Tale")
+        export_manuscript(source, tmp_path / "missing" / "story", key, font=FONT, title="Tale")
 
 
 # --- the File menu --------------------------------------------------------
@@ -226,7 +223,7 @@ def test_worker_reports_errors(window, tmp_path, monkeypatch, qtbot):
     from birch.export.process import ExportProcess
 
     target = tmp_path / "out.odt"
-    job = ExportProcess("<p>x</p>", "nonsense", target, "Serif", 12, DIAMONDS, "T", "")
+    job = ExportProcess("<p>x</p>", "nonsense", target, "Serif", 12, "T", "")
     failures = []
     job.failed.connect(failures.append)
     job.start()

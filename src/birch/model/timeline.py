@@ -40,6 +40,7 @@ class Timeline:
     name: str = "Main"
     unit: str = "day"
     start_date: str = ""  # ISO date of time 1, "" = no calendar
+    lane_names: list[str] = field(default_factory=list)  # by lane number; "" = unnamed
     nodes: list[TimelineNode] = field(default_factory=list)
     edges: list[TimelineEdge] = field(default_factory=list)
     id: str = field(default_factory=new_id)
@@ -50,6 +51,34 @@ class Timeline:
     def remove_node(self, node_id: str) -> None:
         self.nodes = [item for item in self.nodes if item.id != node_id]
         self.edges = [item for item in self.edges if node_id not in (item.from_id, item.to_id)]
+
+    def lane_name(self, lane: int) -> str:
+        return self.lane_names[lane] if 0 <= lane < len(self.lane_names) else ""
+
+    def set_lane_name(self, lane: int, name: str) -> None:
+        if len(self.lane_names) <= lane:
+            self.lane_names.extend([""] * (lane + 1 - len(self.lane_names)))
+        self.lane_names[lane] = name
+        while self.lane_names and not self.lane_names[-1]:
+            self.lane_names.pop()
+
+    def insert_lane(self, lane: int) -> None:
+        """A new empty lane at `lane`; the boxes and names from there move one lane down."""
+        for node in self.nodes:
+            if node.lane >= lane:
+                node.lane += 1
+        if lane < len(self.lane_names):
+            self.lane_names.insert(lane, "")
+
+    def remove_lane(self, lane: int) -> None:
+        """Removes an empty lane; the lanes below move up."""
+        if any(node.lane == lane for node in self.nodes):
+            raise ValueError("lane has boxes")
+        for node in self.nodes:
+            if node.lane > lane:
+                node.lane -= 1
+        if lane < len(self.lane_names):
+            del self.lane_names[lane]
 
     def duplicate(self, name: str) -> Timeline:
         """A copy with new ids, so the two variants can change independently."""

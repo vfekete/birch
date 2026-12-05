@@ -20,6 +20,12 @@ Follows [semantic versioning](https://semver.org).
   - Time in hours, days, weeks, months or years; tick “from” and pick a
     date to see calendar dates instead of “Day 3”. Ctrl+wheel or −/+ zoom
     the time axis, Fit shows every box.
+- Lane names: a column at the left of the timeline names each lane (e.g.
+  one lane per character). Double-click a name to type it (Enter keeps it,
+  Escape doesn't); right-click for Name this lane / Insert a lane above /
+  Remove this lane (only when empty). Each variant has its own names.
+- The time axis spaces its labels by their width, so calendar dates don't
+  run into each other.
 - Variants: Duplicate, New, Delete, rename by typing in the Variant box.
   Each variant has its own boxes, arrows and time unit. “Compare with”
   shows where another variant differs as dashed outlines (grey: placed
@@ -33,6 +39,10 @@ Follows [semantic versioning](https://semver.org).
 - Events are linked to chapters by title (also in the event's form:
   Chapters). After renaming a chapter, its links show as a red “missing
   chapter”; right-click it to link them to another chapter.
+- Every chapter starts on a new page: in page view and in PDF, ODT and
+  DOCX exports (Markdown has no pages). On paper the page break separates
+  the chapters, so the chapter delimiter (◆ ◆ ◆, …) is now drawn only in
+  the draft view and no longer written into exports.
 - The chapters graph runs top to bottom (chapters left, events right), so
   long books stay readable; Fit and Ctrl+wheel zoom it.
 - Test stories in `tests/mock-data`: Bram Stoker's *Dracula* split into

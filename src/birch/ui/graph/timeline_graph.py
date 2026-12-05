@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QGraphicsSceneContextMenuEvent,
     QGraphicsSceneMouseEvent,
     QGraphicsView,
+    QLineEdit,
     QMenu,
     QStyleOptionGraphicsItem,
     QWidget,
@@ -49,7 +50,26 @@ DEFAULT_PIXELS_PER_UNIT = 80.0
 MIN_PIXELS_PER_UNIT, MAX_PIXELS_PER_UNIT = 0.5, 600.0
 EMPTY_TIMELINE_UNITS = 20
 EXTRA_LANES = 2
+LANE_LABEL_MIN_WIDTH, LANE_LABEL_MAX_WIDTH = 70, 180
 BACKWARDS_COLOR = QColor("#d0453a")
+
+
+class LaneNameEdit(QLineEdit):
+    def __init__(self, graph: TimelineGraph, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.graph = graph
+        self.returnPressed.connect(lambda: graph.finish_lane_edit(keep=True))
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key.Key_Escape:
+            self.graph.finish_lane_edit(keep=False)
+            return
+        super().keyPressEvent(event)
+
+    def focusOutEvent(self, event) -> None:
+        super().focusOutEvent(event)
+        if self.graph.lane_editor is self:
+            self.graph.finish_lane_edit(keep=True)
 
 
 def overlaps(node: TimelineNode, other: TimelineNode) -> bool:
@@ -313,6 +333,8 @@ class TimelineGraph(QGraphicsView):
         self._connect_line: QGraphicsLineItem | None = None
         self._connect_target: TimelineNodeItem | None = None
         self._lane_before_drag: dict[str, int] = {}
+        self.lane_editor: QLineEdit | None = None
+        self._edited_lane = -1
         self.setScene(QGraphicsScene(self))
         self.scene().selectionChanged.connect(self._selection_changed)
         self.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -333,6 +355,27 @@ class TimelineGraph(QGraphicsView):
 
     def lane_at(self, y: float) -> int:
         return max(0, math.floor(y / LANE_HEIGHT))
+
+    def lane_count(self) -> int:
+        nodes = self.timeline.nodes + (self.compare.nodes if self.compare else [])
+        return max([node.lane for node in nodes] + [len(self.timeline.lane_names) - 1], default=0) + 1
+
+    def lane_label_width(self) -> int:
+        """Width of the lane names column at the left of the view."""
+        metrics = QFontMetrics(self.font())
+        widest = max((metrics.horizontalAdvance(name) for name in self.timeline.lane_names), default=0)
+        widest = max(widest, metrics.horizontalAdvance(self.lane_placeholder(99)))
+        return min(max(widest + 16, LANE_LABEL_MIN_WIDTH), LANE_LABEL_MAX_WIDTH)
+
+    @staticmethod
+    def lane_placeholder(lane: int) -> str:
+        return f"lane {lane + 1}"
+
+    def lane_at_view_point(self, point) -> int | None:
+        """The lane whose name is under a viewport point, or None outside the names column."""
+        if point.x() > self.lane_label_width():
+            return None
+        return self.lane_at(self.mapToScene(point).y())
 
     # --- building ---------------------------------------------------------------
 
@@ -396,9 +439,9 @@ class TimelineGraph(QGraphicsView):
         first = min((node.start for node in nodes), default=1) - 2
         last = max((node.end for node in nodes), default=1 + EMPTY_TIMELINE_UNITS) + 3
         last = max(last, first + EMPTY_TIMELINE_UNITS)
-        lanes = max((node.lane for node in nodes), default=0) + 1 + EXTRA_LANES
-        self.setSceneRect(QRectF(self.x_of(first), 0, self.x_of(last) - self.x_of(first),
-                                 lanes * LANE_HEIGHT + AXIS_HEIGHT))
+        lanes = self.lane_count() + EXTRA_LANES
+        left = self.x_of(first) - self.lane_label_width()  # room for the lane names over it
+        self.setSceneRect(QRectF(left, 0, self.x_of(last) - left, lanes * LANE_HEIGHT + AXIS_HEIGHT))
 
     def sync_node(self, node: TimelineNode) -> None:
         """Redraws one box and its arrows after its fields changed."""
@@ -446,6 +489,10 @@ class TimelineGraph(QGraphicsView):
         return self.add_node(math.floor(self.time_at(center.x())), 0)
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
+        lane = self.lane_at_view_point(event.position().toPoint())
+        if lane is not None:
+            self.edit_lane_name(lane)
+            return
         if self.itemAt(event.position().toPoint()) is None:
             point = self.mapToScene(event.position().toPoint())
             node = self.add_node(math.floor(self.time_at(point.x())), self.lane_at(point.y()))
@@ -487,6 +534,66 @@ class TimelineGraph(QGraphicsView):
         self.timeline.remove_node(node.id)
         self.rebuild()
         self.changed.emit()
+
+    # --- lanes ----------------------------------------------------------------------------
+
+    def edit_lane_name(self, lane: int) -> QLineEdit:
+        """Types a lane's name in place; Enter or leaving keeps it, Escape doesn't."""
+        self.finish_lane_edit(keep=True)
+        top = self.mapFromScene(QPointF(0, lane * LANE_HEIGHT)).y()
+        height = max(int(LANE_HEIGHT * self.transform().m22()), 24)
+        editor = LaneNameEdit(self, self.viewport())
+        editor.setText(self.timeline.lane_name(lane))
+        editor.setPlaceholderText(self.lane_placeholder(lane))
+        editor.setGeometry(0, top + (height - 28) // 2, LANE_LABEL_MAX_WIDTH, 28)
+        editor.show()
+        editor.setFocus()
+        editor.selectAll()
+        self.lane_editor, self._edited_lane = editor, lane
+        return editor
+
+    def finish_lane_edit(self, keep: bool) -> None:
+        editor, lane = self.lane_editor, self._edited_lane
+        if editor is None:
+            return
+        self.lane_editor, self._edited_lane = None, -1
+        name = " ".join(editor.text().split())
+        editor.hide()
+        editor.deleteLater()
+        if keep and name != self.timeline.lane_name(lane):
+            self.timeline.set_lane_name(lane, name)
+            self._update_scene_rect()
+            self.viewport().update()
+            self.changed.emit()
+
+    def insert_lane(self, lane: int) -> None:
+        self.timeline.insert_lane(lane)
+        self.rebuild()
+        self.changed.emit()
+
+    def remove_lane(self, lane: int) -> None:
+        self.timeline.remove_lane(lane)
+        self.rebuild()
+        self.changed.emit()
+
+    def lane_menu(self, lane: int) -> QMenu:
+        menu = QMenu(self)
+        rename = menu.addAction("Name this lane…")
+        rename.triggered.connect(lambda: self.edit_lane_name(lane))
+        insert = menu.addAction("Insert a lane above")
+        insert.triggered.connect(lambda: self.insert_lane(lane))
+        remove = menu.addAction("Remove this lane")
+        remove.setEnabled(not any(node.lane == lane for node in self.timeline.nodes))
+        remove.setToolTip("Only an empty lane can be removed")
+        remove.triggered.connect(lambda: self.remove_lane(lane))
+        return menu
+
+    def contextMenuEvent(self, event) -> None:
+        lane = self.lane_at_view_point(event.pos())
+        if lane is not None:
+            self.lane_menu(lane).exec(event.globalPos())
+            return
+        super().contextMenuEvent(event)
 
     # --- connecting ---------------------------------------------------------------------
 
@@ -604,10 +711,11 @@ class TimelineGraph(QGraphicsView):
             self.set_pixels_per_unit(DEFAULT_PIXELS_PER_UNIT)
             return
         first, last = min(node.start for node in nodes), max(node.end for node in nodes)
-        width = max(self.viewport().width() - 80, 100)
+        labels = self.lane_label_width()
+        width = max(self.viewport().width() - labels - 60, 100)
         self.pixels_per_unit = max(MIN_PIXELS_PER_UNIT, min(MAX_PIXELS_PER_UNIT, width / max(last - first, 1)))
         self.rebuild()
-        self.centerOn(self.x_of((first + last) / 2), self.viewport().height() / 2)
+        self.centerOn(self.x_of((first + last) / 2) - labels / 2, self.viewport().height() / 2)
 
     def wheelEvent(self, event: QWheelEvent) -> None:
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
@@ -626,20 +734,21 @@ class TimelineGraph(QGraphicsView):
         grid = palette.color(QPalette.ColorRole.Mid)
         grid.setAlphaF(0.35)
         painter.setPen(QPen(grid, 0))
-        step = tick_step(self.pixels_per_unit)
+        step = self.tick_step()
         for time in ticks(self.time_at(rect.left()), self.time_at(rect.right()), step):
             painter.drawLine(QLineF(self.x_of(time), rect.top(), self.x_of(time), rect.bottom()))
 
     def drawForeground(self, painter: QPainter, rect: QRectF) -> None:
-        """The time axis, pinned to the bottom of the view."""
+        """Lane names pinned to the left and the time axis pinned to the bottom of the view."""
         palette = palette_of(self)
         visible = self.mapToScene(self.viewport().rect()).boundingRect()
+        self._draw_lane_names(painter, visible, palette)
         band = QRectF(visible.left(), visible.bottom() - AXIS_HEIGHT, visible.width(), AXIS_HEIGHT + 1)
         painter.fillRect(band, palette.color(QPalette.ColorRole.Window))
         painter.setPen(QPen(palette.color(QPalette.ColorRole.Mid), 0))
         painter.drawLine(QLineF(band.left(), band.top(), band.right(), band.top()))
         painter.setPen(palette.color(QPalette.ColorRole.Text))
-        step = tick_step(self.pixels_per_unit)
+        step = self.tick_step()
         metrics = QFontMetrics(painter.font())
         for time in ticks(self.time_at(visible.left()), self.time_at(visible.right()), step):
             x = self.x_of(time)
@@ -648,6 +757,32 @@ class TimelineGraph(QGraphicsView):
             width = metrics.horizontalAdvance(label)
             painter.drawText(QRectF(x - width / 2 - 2, band.top() + 8, width + 4, metrics.height()),
                              Qt.AlignmentFlag.AlignCenter, label)
+
+    def tick_step(self) -> int:
+        """Ticks far enough apart for their labels (calendar dates are wider than “Day 3”)."""
+        metrics = QFontMetrics(self.font())
+        sample = max((time_label(self.timeline, time) for time in (28, 210, 1000)), key=metrics.horizontalAdvance)
+        return tick_step(self.pixels_per_unit, metrics.horizontalAdvance(sample) + 24)
+
+    def _draw_lane_names(self, painter: QPainter, visible: QRectF, palette: QPalette) -> None:
+        width = self.lane_label_width() / self.transform().m11()
+        column = QRectF(visible.left(), visible.top(), width, visible.height())
+        background = palette.color(QPalette.ColorRole.Window)
+        background.setAlphaF(0.9)
+        painter.fillRect(column, background)
+        painter.setPen(QPen(palette.color(QPalette.ColorRole.Mid), 0))
+        painter.drawLine(QLineF(column.right(), column.top(), column.right(), column.bottom()))
+        metrics = QFontMetrics(painter.font())
+        first = max(0, math.floor(visible.top() / LANE_HEIGHT))
+        last = min(self.lane_count() + EXTRA_LANES, math.ceil(visible.bottom() / LANE_HEIGHT) + 1)
+        for lane in range(first, last):
+            name = self.timeline.lane_name(lane)
+            color = palette.color(QPalette.ColorRole.Text if name else QPalette.ColorRole.PlaceholderText)
+            painter.setPen(color)
+            row = QRectF(column.left() + 6, lane * LANE_HEIGHT, width - 10, LANE_HEIGHT)
+            text = metrics.elidedText(name or self.lane_placeholder(lane), Qt.TextElideMode.ElideRight,
+                                      int(row.width()))
+            painter.drawText(row, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, text)
 
     def scrollContentsBy(self, dx: int, dy: int) -> None:
         super().scrollContentsBy(dx, dy)

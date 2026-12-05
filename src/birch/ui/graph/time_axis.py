@@ -12,8 +12,10 @@ TICK_STEPS = (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000)
 MIN_TICK_GAP = 70  # pixels between labelled ticks
 
 
-def tick_step(pixels_per_unit: float) -> int:
-    return next((step for step in TICK_STEPS if step * pixels_per_unit >= MIN_TICK_GAP), TICK_STEPS[-1])
+def tick_step(pixels_per_unit: float, min_gap: float = MIN_TICK_GAP) -> int:
+    """The smallest step whose ticks are at least min_gap pixels apart (room for a label)."""
+    gap = max(min_gap, MIN_TICK_GAP)
+    return next((step for step in TICK_STEPS if step * pixels_per_unit >= gap), TICK_STEPS[-1])
 
 
 def ticks(first: float, last: float, step: int) -> list[int]:
