@@ -5,9 +5,11 @@ from __future__ import annotations
 from PySide6.QtCore import QByteArray, QObject, QSettings, Signal
 from PySide6.QtGui import QFont
 
+from birch.fonts import BOOK_FONT_FAMILY
 from birch.ui.editor.ornaments import DEFAULT_DELIMITER_STYLE, DELIMITER_STYLES
 
-DEFAULT_FONT_FAMILY = "Serif"
+DEFAULT_FONT_FAMILY = BOOK_FONT_FAMILY
+OLD_DEFAULT_FONT_FAMILIES = ("Serif",)  # the default before 1.3.0: stored by the dialog, never picked
 DEFAULT_FONT_SIZE = 12
 DEFAULT_AUTOSAVE_MINUTES = 2
 MAX_RECENT_FILES = 10
@@ -60,6 +62,8 @@ class Settings(QObject):
     @property
     def editor_font(self) -> QFont:
         family = self._store.value(KEY_FONT_FAMILY, DEFAULT_FONT_FAMILY, type=str)
+        if family in OLD_DEFAULT_FONT_FAMILIES:
+            family = DEFAULT_FONT_FAMILY
         size = self._store.value(KEY_FONT_SIZE, DEFAULT_FONT_SIZE, type=int)
         return QFont(family, size)
 

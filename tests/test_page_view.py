@@ -2,18 +2,18 @@ import random
 
 import pytest
 from PySide6.QtCore import QLocale, QPoint, QPointF, Qt
-from PySide6.QtGui import QFont, QPageSize, QTextCursor, QTextDocument, QWheelEvent
+from PySide6.QtGui import QFont, QTextCursor, QTextDocument, QWheelEvent
 from PySide6.QtWidgets import QApplication
 
 from birch.export.prepare import export_document
 from birch.ui.editor.chapters_view import ChaptersView
 from birch.ui.editor.manuscript_editor import DEFAULT_STYLE_SHEET, ManuscriptEditor
-from birch.ui.editor.pages import Paginator, page_geometry
+from birch.ui.editor.pages import Paginator, page_format, page_geometry
 from birch.ui.main_window import MainWindow
 from birch.ui.settings_dialog import SettingsDialog
 
 PARAGRAPH = "The river ran under the ice and Anna listened for a long time. " * 6
-A4 = QPageSize(QPageSize.PageSizeId.A4)
+A4 = page_format("a4")
 
 
 def long_html(chapters=3, paragraphs=10):

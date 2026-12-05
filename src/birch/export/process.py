@@ -40,7 +40,7 @@ class ExportProcess(QObject):
     failed = Signal(str)
 
     def __init__(self, html: str, key: str, path: Path, font_family: str, font_size: float,
-                 title: str, style_sheet: str, parent: QObject | None = None) -> None:
+                 title: str, style_sheet: str, parent: QObject | None = None, page_format: str | None = None) -> None:
         super().__init__(parent)
         self.path = path
         self.running = False
@@ -51,7 +51,7 @@ class ExportProcess(QObject):
         self._job.write_text(json.dumps({
             "html": str(html_path), "key": key, "path": str(path), "font_family": font_family,
             "font_size": font_size, "title": title,
-            "style_sheet": style_sheet,
+            "style_sheet": style_sheet, "page_format": page_format,
         }), encoding="utf-8")
         self._process = QProcess(self)
         environment = QProcessEnvironment.systemEnvironment()
@@ -129,6 +129,9 @@ def run_worker(job_path: str) -> int:
     from PySide6.QtGui import QFont, QGuiApplication, QTextDocument
 
     from birch.export import ExportError, export_manuscript
+    from birch.fonts import load_bundled_fonts
+    from birch.ui.editor.loading import without_body_font
+    from birch.ui.editor.pages import page_format
 
     def report(text: str) -> None:
         print(text, flush=True)
@@ -136,10 +139,11 @@ def run_worker(job_path: str) -> int:
     try:
         job = json.loads(Path(job_path).read_text(encoding="utf-8"))
         application = QGuiApplication.instance() or QGuiApplication([sys.argv[0]])  # noqa: F841 (needed for fonts)
+        load_bundled_fonts()
         report("progress 1000 4000")
         document = QTextDocument()
         document.setDefaultStyleSheet(job["style_sheet"])
-        document.setHtml(Path(job["html"]).read_text(encoding="utf-8"))
+        document.setHtml(without_body_font(Path(job["html"]).read_text(encoding="utf-8")))
         report("progress 2000 4000")
         font = QFont(job["font_family"])
         font.setPointSizeF(job["font_size"])
@@ -147,7 +151,7 @@ def run_worker(job_path: str) -> int:
             report(f"progress {2000 + done * 2000 // max(1, total)} 4000")
 
         written = export_manuscript(document, job["path"], job["key"], font=font,
-                                    title=job["title"],
+                                    title=job["title"], paper=page_format(job.get("page_format")),
                                     progress=writing)
         report("progress 4000 4000")
         report(f"done {written}")

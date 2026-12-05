@@ -10,7 +10,7 @@ You can open it with any ZIP tool to look inside or rescue content.
 | `manuscript.html` | the whole manuscript as Qt rich-text HTML (chapters are headings inside it) |
 | `entities.json` | `characters`, `places`, `events`, `inspirations`, `relationships`, `notes`: lists of objects with a stable `id` |
 | `timelines.json` | list of timeline variants, each with `name`, `unit` (`hour`, `day`, `week`, `month`, `year`), `start_date` (ISO date of time 1, or `""`), `lane_names` (by lane number, `""` = unnamed), `nodes` (`title`, `start`, `end`, `lane`, `event_id`, `place_id`, `character_ids`, `notes`) and `edges` (`from_id`, `to_id`, `label`; “leads to”) |
-| `document_settings.json` | per-story settings, e.g. `cursor_position`, `created`, `character_positions` (where each character sits in the relationships graph: id → `[x, y]`), `timeline_variant` (id of the variant shown) |
+| `document_settings.json` | per-story settings, e.g. `cursor_position`, `created`, `character_positions` (where each character sits in the relationships graph: id → `[x, y]`), `timeline_variant` (id of the variant shown), `page_format` (page size key: `a4`, `b5`, `royal`, `a5` (default), `demy`, `b_format`, `a6`, `letter`, `us_trade`, `digest`, `us_novel`, `mass_market`) |
 | `pictures/<name>` | pictures of characters, places and inspirations (JPEG, or PNG when transparent, at most 600 px a side), named by their `picture` field or a gallery entry; pictures nobody uses aren't written |
 
 Entities refer to each other by `id` (for example `Place.character_ids`,

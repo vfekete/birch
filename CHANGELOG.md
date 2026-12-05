@@ -2,6 +2,23 @@
 
 Follows [semantic versioning](https://semver.org).
 
+## 1.3.0 — Book layout
+- Paragraphs are justified: every line but a paragraph's last is stretched
+  to the full width, as in printed books, in the editor and in every
+  export. Headings stay left; centred scene breaks stay centred.
+- EB Garamond, a free revival of the Garamond type publishers have set
+  novels in for centuries, comes with Birch (`assets/fonts/`, SIL Open
+  Font License) and is the default font. Birch loads it for itself; it is
+  not installed on the computer. Any other font can still be picked in
+  Settings.
+- Format → Page size: A4, B5, Royal, A5, Demy, B-format paperback, A6
+  pocket, and the US Letter, Trade (6 × 9 in), Digest, Novel (5 × 8 in)
+  and Mass-market paperback. Each has margins that suit it. A5 is the
+  default. The size is kept in the story and used by the page view and
+  the PDF, ODT and DOCX exports (which used to be A4 or Letter).
+- Fixed: a story kept the font it was saved with (and the zoom of that
+  moment in exports and pasted chapters) instead of following Settings.
+
 ## 1.2.0 — Galleries
 - Characters, places and inspirations have a gallery: several pictures,
   each with a caption (in disguise, as a child, at night, …).

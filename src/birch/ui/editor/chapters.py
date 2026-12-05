@@ -18,6 +18,8 @@ from PySide6.QtGui import (
     QTextDocumentFragment,
 )
 
+from birch.ui.editor.loading import without_body_font
+
 CHAPTER_HEADING_LEVEL = 1
 CHAPTERS_MIME_TYPE = "application/x-birch-chapters"
 UNTITLED_CHAPTER = "(untitled chapter)"
@@ -168,5 +170,6 @@ def chapters_from_mime(mime: QMimeData) -> list[ChapterContent]:
     if mime is None or not mime.hasFormat(CHAPTERS_MIME_TYPE):
         return []
     scratch = QTextDocument()
-    scratch.setHtml(bytes(mime.data(CHAPTERS_MIME_TYPE)).decode("utf-8"))
+    # Without the scratch document's font, which would stick to every pasted character.
+    scratch.setHtml(without_body_font(bytes(mime.data(CHAPTERS_MIME_TYPE)).decode("utf-8")))
     return all_contents(scratch)

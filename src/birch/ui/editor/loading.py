@@ -22,6 +22,20 @@ SMALL_HTML = 400_000  # below this, setHtml is fast enough
 BODY_START = re.compile(r"<body\b[^>]*>", re.IGNORECASE)
 BODY_END = re.compile(r"</body>\s*</html>\s*$", re.IGNORECASE)
 NESTED = re.compile(r"<(ul|ol|table)\b", re.IGNORECASE)
+BODY_FONT = re.compile(r"\s*font-(?:family|size|weight|style)\s*:[^;\"]*;?", re.IGNORECASE)
+
+
+def without_body_font(html: str) -> str:
+    """The manuscript HTML without the font in its <body> tag.
+
+    toHtml() writes the document's default font of the moment there (whatever the
+    Settings font and zoom were when the story was saved), and setHtml() would put
+    that font on every character, so a story would never follow the font chosen in
+    Settings. Fonts set on words or paragraphs stay."""
+    match = BODY_START.search(html)
+    if match is None:
+        return html
+    return html[:match.start()] + BODY_FONT.sub("", match.group(0)) + html[match.end():]
 
 
 def split_html(html: str, chunk_characters: int = CHUNK_CHARACTERS) -> tuple[str, list[str]] | None:

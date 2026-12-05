@@ -20,12 +20,14 @@ from PySide6.QtWidgets import (
 from birch.ui.editor import chapters
 from birch.ui.editor.chapter_index import ChapterIndex, count_words, word_count_steps
 from birch.ui.editor.chapter_panel import ChapterPanel
-from birch.ui.editor.loading import load_steps, loading_plan
+from birch.ui.editor.loading import load_steps, loading_plan, without_body_font
 from birch.ui.editor.manuscript_editor import ZOOM_MAX, ZOOM_MIN, ManuscriptEditor
 from birch.ui.editor.minimap import EditorSource, Minimap, PageViewSource
 from birch.ui.editor.ornaments import DEFAULT_DELIMITER_STYLE
 from birch.ui.editor.page_view import PageView
-from birch.ui.editor.pages import QT_LAYOUT_LIMIT, frame_inset, layout_device, layout_dpi_for, page_geometry
+from birch.ui.editor.pages import (
+    QT_LAYOUT_LIMIT, PageFormat, frame_inset, layout_device, layout_dpi_for, page_format, page_geometry,
+)
 from birch.services.consistency import mention_at
 from birch.ui.editor.search_panel import SearchPanel
 from birch.ui.editor.note_marks import NoteMarks
@@ -76,7 +78,8 @@ class ChaptersView(QWidget):
         self.chapter_panel = ChapterPanel()
         self.search_panel = SearchPanel(self.document, self.chapter_index)
         self.search_panel.hide()
-        self.page_view = PageView(self.editor, page_geometry(self.logicalDpiY()))
+        self.page_format: PageFormat = page_format()  # the story's paper size (set_page_format)
+        self.page_view = PageView(self.editor, page_geometry(self.logicalDpiY(), self.page_format))
         self._layout_device = None
         self.page_view.zoom_requested.connect(self.zoom_by)
         self.editor.zoom_requested.connect(self.zoom_by)
@@ -318,12 +321,25 @@ class ChaptersView(QWidget):
         if had_focus:
             self.focus_text()
 
+    def set_page_format(self, key: str | None) -> None:
+        """The story's paper size; the page view lays the text out again at the new width."""
+        paper = page_format(key)
+        if paper == self.page_format:
+            return
+        self.page_format = paper
+        if self.page_view_shown:
+            self._remember_place()
+            self._apply_text_layout(self.document.characterCount())
+        else:
+            self.page_view.page_geometry = page_geometry(self.page_view.page_geometry.dpi, paper)
+
     def _apply_text_layout(self, expected_characters: int) -> None:
         """Page view: lay the text out at print resolution if it fits (else at the screen's), page wide.
         Draft view: the editor's own layout. Either way Qt starts laying out again (see _layout_changed)."""
         if self.page_view_shown:
-            dpi = layout_dpi_for(expected_characters, self.editor.base_font.pointSizeF(), self.logicalDpiY())
-            geometry = page_geometry(dpi)
+            dpi = layout_dpi_for(expected_characters, self.editor.base_font.pointSizeF(), self.logicalDpiY(),
+                                 self.page_format)
+            geometry = page_geometry(dpi, self.page_format)
             self._layout_device = layout_device(dpi)  # kept alive here; the layout only points to it
             self.document.documentLayout().setPaintDevice(self._layout_device)
             self.page_view.page_geometry = geometry
@@ -503,8 +519,10 @@ class ChaptersView(QWidget):
     # --- loading ---------------------------------------------------------------
 
     def load_manuscript(self, html: str, zoom: int, cursor_position: int,
-                        on_finished=None, on_cancelled=None) -> Task:
+                        on_finished=None, on_cancelled=None, page_format_key: str | None = None) -> Task:
         """Replaces the text in slices behind a waiter, then puts the cursor back where it was saved."""
+        self.page_format = page_format(page_format_key)
+        html = without_body_font(html)
         for task in (self._layout_task, self._rest_layout_task, self._word_count_task):
             if task is not None and task.running:
                 task.cancel()

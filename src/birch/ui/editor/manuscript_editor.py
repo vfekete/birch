@@ -13,6 +13,7 @@ from PySide6.QtGui import (
     QTextBlockFormat,
     QTextCharFormat,
     QTextCursor,
+    QTextDocument,
     QTextFormat,
     QWheelEvent,
 )
@@ -52,6 +53,7 @@ class ManuscriptEditor(QTextEdit):
         super().__init__(parent)
         self.setAcceptRichText(True)
         self.document().setDefaultStyleSheet(DEFAULT_STYLE_SHEET)
+        justify_by_default(self.document())
         self._base_font = QFont(self.font())
         self._zoom_percent = 100
         self._reference_width: float | None = None  # set in page view
@@ -267,20 +269,22 @@ class ManuscriptEditor(QTextEdit):
         cursor.setBlockFormat(centered(cursor.blockFormat()))
         cursor.insertText(SCENE_BREAK_TEXT[style], heading_char_format(0))
         cursor.insertBlock()
-        cursor.setBlockFormat(left_aligned(cursor.blockFormat()))
+        cursor.setBlockFormat(body_aligned(cursor.blockFormat()))
         cursor.endEditBlock()
         self.setTextCursor(cursor)
 
     def normalize_headings(self) -> None:
-        """Gives every heading its margins and relative size; call right after loading."""
+        """Gives every heading its margins, relative size and alignment; call right after loading."""
         block = self.document().begin()
         while block.isValid():
             level = block.blockFormat().headingLevel()
-            if level in HEADING_TOP_MARGIN and block.blockFormat().topMargin() != HEADING_TOP_MARGIN[level]:
-                block_format = block.blockFormat()
-                block_format.setTopMargin(HEADING_TOP_MARGIN[level])
-                block_format.setBottomMargin(HEADING_BOTTOM_MARGIN)
-                QTextCursor(block).setBlockFormat(block_format)
+            block_format = block.blockFormat()
+            margins_off = level in HEADING_TOP_MARGIN and block_format.topMargin() != HEADING_TOP_MARGIN[level]
+            if margins_off or (level and not has_own_alignment(block_format)):
+                if level in HEADING_TOP_MARGIN:
+                    block_format.setTopMargin(HEADING_TOP_MARGIN[level])
+                    block_format.setBottomMargin(HEADING_BOTTOM_MARGIN)
+                QTextCursor(block).setBlockFormat(heading_aligned(block_format))
             block = block.next()
 
     # --- editing helpers --------------------------------------------------
@@ -323,6 +327,19 @@ class ManuscriptEditor(QTextEdit):
             self._jump_page(event)
             return
         super().keyPressEvent(event)
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self._justify_new_paragraph()
+
+    def _justify_new_paragraph(self) -> None:
+        """Enter at the end of a heading gives normal text, which Qt makes of the heading's block
+        format, left alignment included; body text is justified (part of the same undo step)."""
+        cursor = self.textCursor()
+        block_format = cursor.blockFormat()
+        if block_format.headingLevel() or block_format.alignment() != Qt.AlignmentFlag.AlignLeft:
+            return
+        cursor.joinPreviousEditBlock()
+        cursor.setBlockFormat(body_aligned(block_format))
+        cursor.endEditBlock()
 
     def _jump_page(self, event: QKeyEvent) -> None:
         """Scrolls one page and keeps the cursor at the same spot on the screen."""
@@ -438,6 +455,10 @@ def apply_paragraph_level(cursor: QTextCursor, level: int) -> None:
     block_format.setHeadingLevel(level)
     block_format.setTopMargin(HEADING_TOP_MARGIN.get(level, 0.0))
     block_format.setBottomMargin(HEADING_BOTTOM_MARGIN if level else 0.0)
+    if level:
+        heading_aligned(block_format)
+    elif block_format.alignment() == Qt.AlignmentFlag.AlignLeft:  # a heading's: body text is justified
+        body_aligned(block_format)
     cursor.setBlockFormat(block_format)
     char_format = heading_char_format(level)
     block_cursor = QTextCursor(cursor.block())
@@ -451,6 +472,29 @@ def centered(block_format: QTextBlockFormat) -> QTextBlockFormat:
     return block_format
 
 
-def left_aligned(block_format: QTextBlockFormat) -> QTextBlockFormat:
-    block_format.setAlignment(Qt.AlignmentFlag.AlignLeft)
+def body_aligned(block_format: QTextBlockFormat) -> QTextBlockFormat:
+    """No alignment of its own: the paragraph follows the document's default (justified)."""
+    block_format.clearProperty(QTextFormat.Property.BlockAlignment)
     return block_format
+
+
+def has_own_alignment(block_format: QTextBlockFormat) -> bool:
+    return block_format.hasProperty(QTextFormat.Property.BlockAlignment)
+
+
+def heading_aligned(block_format: QTextBlockFormat) -> QTextBlockFormat:
+    """A heading isn't stretched like body text: left, unless it was aligned on purpose (centred).
+    Qt doesn't write left alignment into the HTML, so normalize_headings puts it back on loading."""
+    if not has_own_alignment(block_format):
+        block_format.setAlignment(Qt.AlignmentFlag.AlignLeft)
+    return block_format
+
+
+def justify_by_default(document: QTextDocument) -> None:
+    """Paragraphs without an alignment of their own are justified: every line but a paragraph's
+    last is stretched to the full width, as in printed books. Headings, centred scene breaks and
+    any paragraph aligned on purpose keep their alignment. Qt never stores left alignment in the
+    HTML, so stories written before this are justified as well."""
+    option = document.defaultTextOption()
+    option.setAlignment(Qt.AlignmentFlag.AlignJustify)
+    document.setDefaultTextOption(option)

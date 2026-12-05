@@ -36,6 +36,7 @@ sed -i -E "0,/^mode = standalone/s//mode = onefile/" "$SPEC"
 grep -q "^mode = onefile" "$SPEC" || { echo "Could not switch $SPEC to onefile mode" >&2; exit 1; }
 EXTRA_ARGS="--include-data-files=${ROOT}/splash/birch-splash=birch-splash"
 EXTRA_ARGS+=" --include-data-files=${ICON}=birch/resources/icon.png"
+EXTRA_ARGS+=" --include-data-dir=${ROOT}/assets/fonts=birch/fonts"  # loaded at startup, never installed
 sed -i -E "s|^extra_args = (.*)|extra_args = \1 ${EXTRA_ARGS}|" "$SPEC"
 
 # --no-install: deps come from the uv "build" group; pyside6-deploy would call pip, which uv venvs lack.

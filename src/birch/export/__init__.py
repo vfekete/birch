@@ -11,6 +11,7 @@ from birch.export.docx_writer import write_docx
 from birch.export.pdf_writer import Progress, write_pdf
 from birch.export.prepare import export_document
 from birch.export.writers import ExportError, write_markdown, write_odt
+from birch.ui.editor.pages import PageFormat, page_format
 
 __all__ = ["ExportError", "ExportFormat", "FORMATS", "export_manuscript", "format_by_key", "with_extension"]
 
@@ -49,18 +50,20 @@ def with_extension(path: str | Path, export_format: ExportFormat) -> Path:
 
 
 def export_manuscript(source: QTextDocument, path: str | Path, key: str, *, font: QFont,
-                      title: str, progress: Progress | None = None) -> Path:
-    """Writes the manuscript and returns the path actually written. Raises ExportError."""
+                      title: str, progress: Progress | None = None, paper: PageFormat | None = None) -> Path:
+    """Writes the manuscript and returns the path actually written. Raises ExportError.
+    paper: the page size of PDF, ODT and DOCX (A5 when not given)."""
+    paper = paper or page_format()
     export_format = format_by_key(key)
     path = with_extension(path, export_format).resolve()
     document = export_document(source, font)
     document.setMetaInformation(QTextDocument.MetaInformation.DocumentTitle, title)
     if key == "pdf":
-        write_pdf(document, path, title, progress)
+        write_pdf(document, path, title, progress, paper)
     elif key == "odt":
-        write_odt(document, path, title)
+        write_odt(document, path, title, paper)
     elif key == "docx":
-        write_docx(document, path, title, font, progress)
+        write_docx(document, path, title, font, progress, paper)
     else:
         write_markdown(document, path, title)
     return path
