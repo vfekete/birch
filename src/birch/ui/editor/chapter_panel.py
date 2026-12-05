@@ -7,7 +7,6 @@ from PySide6.QtGui import QAction, QDropEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
-    QLabel,
     QListWidget,
     QListWidgetItem,
     QMenu,
@@ -72,7 +71,6 @@ class ChapterPanel(QWidget):
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(QLabel("<b>Chapters</b>"))
         layout.addWidget(self.list)
         layout.addLayout(buttons)
         self._update_buttons()
