@@ -28,6 +28,9 @@ from birch.export import FORMATS, ExportError, format_by_key, with_extension
 from birch.export.process import ExportProcess
 from birch.export.writers import check_writable
 from birch.ui.boards.characters_view import CharactersView
+from birch.ui.boards.events_board import EventsBoard
+from birch.ui.boards.inspirations_board import InspirationsBoard
+from birch.ui.boards.places_board import PlacesBoard
 from birch.ui.editor.chapters_view import ChaptersView
 from birch.storage.birch_file import FILE_EXTENSION, BirchFileError
 from birch.settings import THEME_DARK, THEME_LIGHT, THEME_SYSTEM, Settings
@@ -85,6 +88,7 @@ class MainWindow(QMainWindow):
         self.document = document or StoryDocument(self)
         self.resize(1200, 800)
 
+        self.boards: dict[str, QWidget] = {}  # section key (= the story's list name) -> board
         self.section_list = QListWidget()
         self.section_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._style_section_list()
@@ -162,19 +166,35 @@ class MainWindow(QMainWindow):
             )
             self.chapters_view.message.connect(lambda text: self.statusBar().showMessage(text, 4000))
             return self.chapters_view
-        if section.key == "characters":
-            self.characters_view = CharactersView()
-            self.characters_view.changed.connect(self._board_changed)
-            return self.characters_view
+        board_types = {"characters": CharactersView, "places": PlacesBoard, "events": EventsBoard,
+                       "inspirations": InspirationsBoard}
+        if section.key in board_types:
+            board = board_types[section.key]()
+            board.changed.connect(self._board_changed)
+            board.open_requested.connect(self.open_entity)
+            self.boards[section.key] = board
+            if section.key == "characters":
+                self.characters_view = board
+            return board
         return PlaceholderView(section)
 
     def _show_section(self, row: int) -> None:
         self.section_stack.setCurrentIndex(row)
+        widget = self.section_stack.currentWidget()
+        if widget in self.boards.values():
+            widget.refresh()  # other boards may have added places or renamed characters
         # The manuscript's actions (Ctrl+B, Ctrl+V, …) mustn't act on a hidden editor.
         self.chapter_actions.setEnabled(self.section_stack.currentWidget() is self.chapters_view)
 
     def show_section(self, key: str) -> None:
         self.section_list.setCurrentRow(next(index for index, item in enumerate(SECTIONS) if item.key == key))
+
+    def open_entity(self, entity_id: str) -> None:
+        """Shows a character, place, event or inspiration on its board."""
+        key, _entity = self.document.story.find(entity_id)
+        if key in self.boards:
+            self.show_section(key)
+            self.boards[key].open_entity(entity_id)
 
     def _create_menus(self) -> None:
         file_menu = self.menuBar().addMenu("&File")
@@ -280,7 +300,8 @@ class MainWindow(QMainWindow):
     def _load_story_into_views(self) -> None:
         story = self.document.story
         self._loading_story = True
-        self.characters_view.set_story(story)
+        for board in self.boards.values():
+            board.set_story(story)
         zoom = story.document_settings.get(ZOOM_SETTING, 100)
         position = story.document_settings.get(CURSOR_SETTING, 0)
         self.chapters_view.load_manuscript(

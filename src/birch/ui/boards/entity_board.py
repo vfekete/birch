@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QKeyEvent, QPainter, QPainterPath, QPen, QPixmap, QTextLayout
@@ -26,6 +27,9 @@ from PySide6.QtWidgets import (
 )
 
 from birch.model.story import Story
+
+if TYPE_CHECKING:
+    from birch.ui.boards.entity_form import EntityForm
 
 CARD_SIZE = QSize(250, 124)
 CARD_PADDING = 10
@@ -184,13 +188,17 @@ class EntityBoard(QWidget):
 
     changed = Signal()  # the story's data was edited
     current_changed = Signal(object)  # the selected entity, or None
+    open_requested = Signal(str)  # show this entity, maybe on another board
 
-    def __init__(self, noun: str, plural: str, form: QWidget, parent: QWidget | None = None) -> None:
+    def __init__(self, noun: str, plural: str, form: EntityForm, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.noun = noun
         self.plural = plural
         self.story = Story()
         self.form = form
+        form.edited.connect(self._entity_edited)
+        form.place_added.connect(lambda _place: self.changed.emit())
+        form.open_requested.connect(self.open_requested)
 
         self.new_button = QPushButton(f"New {noun}")
         self.new_button.setToolTip(f"Add a {noun} (Insert in the card list)")
@@ -214,7 +222,8 @@ class EntityBoard(QWidget):
         self.cards_stack.addWidget(self.empty_label)
         self.cards_stack.addWidget(self.card_list)
 
-        buttons = QHBoxLayout()
+        self.buttons = QHBoxLayout()
+        buttons = self.buttons
         buttons.addWidget(self.new_button)
         buttons.addWidget(self.delete_button)
         buttons.addWidget(self.filter_edit, 1)
@@ -254,24 +263,40 @@ class EntityBoard(QWidget):
         raise NotImplementedError
 
     def card(self, entity) -> Card:
-        raise NotImplementedError
+        return self.form.card_for(entity)
 
     def search_text(self, entity) -> str:
-        return self.card(entity).title
+        card = self.card(entity)
+        return " ".join((card.title, card.subtitle, card.body))
+
+    def accepts(self, entity) -> bool:
+        """Extra filter of a subclass (e.g. used / not used events)."""
+        return True
 
     def delete_question(self, entity) -> str:
         return f"Delete “{self.card(entity).title or 'Unnamed'}”?"
 
     def show_in_form(self, entity) -> None:
-        """Fills the form with entity, or clears and disables it for None."""
-        raise NotImplementedError
+        self.form.show_entity(entity)
 
     # --- board ------------------------------------------------------------
 
+    def refresh(self) -> None:
+        """Shows edits made elsewhere, e.g. a place added from a character's birthplace."""
+        self.refresh_cards()
+
+    def open_entity(self, entity_id: str) -> None:
+        self.select(entity_id)
+
     def set_story(self, story: Story) -> None:
         self.story = story
+        self.form.set_story(story)
         self.filter_edit.clear()
         self.refresh_cards()
+
+    def _entity_edited(self, entity) -> None:
+        self.update_card(entity)
+        self.changed.emit()
 
     @property
     def current_entity(self):
@@ -322,7 +347,7 @@ class EntityBoard(QWidget):
         self.focus_form()
 
     def focus_form(self) -> None:
-        """Puts the cursor in the form's first field; subclasses know which one."""
+        self.form.focus_first()
 
     def delete_current(self) -> None:
         entity = self.current_entity
@@ -347,13 +372,14 @@ class EntityBoard(QWidget):
         for row in range(self.card_list.count()):
             item = self.card_list.item(row)
             entity = self.entity(item.data(ID_ROLE))
-            shown = not needle or (entity is not None and needle in self.search_text(entity).casefold())
+            shown = entity is not None and self.accepts(entity) \
+                and (not needle or needle in self.search_text(entity).casefold())
             item.setHidden(not shown)
             visible += shown
         if self.card_list.count() == 0:
             self.empty_label.setText(f"No {self.plural} yet.\nClick “New {self.noun}” to add the first one.")
         elif visible == 0:
-            self.empty_label.setText(f"No {self.plural} match “{self.filter_edit.text()}”.")
+            self.empty_label.setText(f"No {self.plural} match the filter.")
         self.cards_stack.setCurrentWidget(self.card_list if visible else self.empty_label)
 
     def _item(self, entity_id: str | None) -> QListWidgetItem | None:

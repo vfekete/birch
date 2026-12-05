@@ -36,6 +36,17 @@ class Story:
     def place(self, place_id: str | None) -> Place | None:
         return next((item for item in self.places if item.id == place_id), None)
 
+    def event(self, event_id: str | None) -> Event | None:
+        return next((item for item in self.events if item.id == event_id), None)
+
+    def find(self, entity_id: str | None) -> tuple[str, object] | tuple[None, None]:
+        """(list name such as "places", entity) for any board entity."""
+        for key in ("characters", "places", "events", "inspirations"):
+            for item in getattr(self, key):
+                if item.id == entity_id:
+                    return key, item
+        return None, None
+
     def relationships_of(self, character_id: str) -> list[Relationship]:
         return [item for item in self.relationships if item.involves(character_id)]
 
@@ -48,11 +59,46 @@ class Story:
             place.character_ids = [item for item in place.character_ids if item != character_id]
         for event in self.events:
             event.character_ids = [item for item in event.character_ids if item != character_id]
-        if removed is not None and removed.picture:
+        self._forget(removed)
+
+    def remove_place(self, place_id: str) -> None:
+        removed = self.place(place_id)
+        self.places = [item for item in self.places if item.id != place_id]
+        for character in self.characters:
+            if character.birthplace_id == place_id:
+                character.birthplace_id = None
+        for event in self.events:
+            if event.place_id == place_id:
+                event.place_id = None
+        self._forget(removed)
+
+    def remove_event(self, event_id: str) -> None:
+        removed = self.event(event_id)
+        self.events = [item for item in self.events if item.id != event_id]
+        for timeline in self.timelines:
+            for node in timeline.nodes:
+                if node.event_id == event_id:
+                    node.event_id = None
+        self._forget(removed)
+
+    def remove_inspiration(self, inspiration_id: str) -> None:
+        removed = next((item for item in self.inspirations if item.id == inspiration_id), None)
+        self.inspirations = [item for item in self.inspirations if item.id != inspiration_id]
+        self._forget(removed)
+
+    def _forget(self, removed) -> None:
+        """Drops what pointed at a removed entity: its picture and promotion marks."""
+        if removed is None:
+            return
+        if getattr(removed, "picture", ""):
             self.pictures.pop(removed.picture, None)
+        for inspiration in self.inspirations:
+            if inspiration.promoted_to == removed.id:
+                inspiration.promoted_to = ""
 
     def used_pictures(self) -> dict[str, bytes]:
-        names = {item.picture for item in self.characters if item.picture}
+        names = {item.picture for key in ("characters", "places", "inspirations")
+                 for item in getattr(self, key) if item.picture}
         return {name: data for name, data in self.pictures.items() if name in names}
 
     def entities_to_dict(self) -> dict:

@@ -2,6 +2,29 @@
 
 Follows [semantic versioning](https://semver.org).
 
+## 0.8.0 — Places, Events and Inspirations boards
+- Three new boards, each with cards, a filter and a form beside them, like
+  the Characters board.
+- Places: name, description, the little details, an optional picture and
+  the characters linked to the place (tick boxes). The form also lists who
+  was born there and which events happen there; click a name to open it.
+  Places typed as a character's birthplace or an event's place appear
+  here.
+- Events (ideas for “some time during the story”): title, when (free text,
+  e.g. “after the funeral”), place (pick or type a new one), characters
+  involved, notes, and “Used in the story”. Show all, only not used yet,
+  or only used events. The filter also finds the place and character
+  names.
+- Inspirations: title, tags (comma-separated; filter with “#tag” or the
+  word), a link with Open (in your browser or file viewer), notes and an
+  optional picture. “Turn into a character / place / event” makes a new one
+  from it (title, notes and link, and a copy of the picture) and opens it;
+  the inspiration stays and shows what it became.
+- Deleting a place or event removes it from the characters, events and
+  timeline entries that pointed at it (the question says how many).
+- Switching to a board shows edits made on the others (new places, renamed
+  characters).
+
 ## 0.7.0 — Characters board
 - Characters section with two tabs: Cards and Relationships.
 - Cards: one card per character with picture (or coloured initials), name,

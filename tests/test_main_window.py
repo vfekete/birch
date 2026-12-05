@@ -27,7 +27,7 @@ def test_every_section_has_a_view(qtbot, settings):
     assert window.section_stack.widget(0) is window.chapters_view
     assert window.chapters_view.editor is window.manuscript_editor
     assert window.section_stack.widget(1) is window.characters_view
-    assert isinstance(window.section_stack.widget(2), PlaceholderView)
+    assert isinstance(window.section_stack.widget(4), PlaceholderView)  # timeline, 0.9.0
 
 
 def test_section_list_fits_longest_title(qtbot, settings):

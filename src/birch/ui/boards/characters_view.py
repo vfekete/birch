@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QTabWidget, QVBo
 from birch.model.entities import Character
 from birch.model.story import Story
 from birch.ui.boards.character_form import CharacterForm, character_name
-from birch.ui.boards.entity_board import Card, EntityBoard
+from birch.ui.boards.entity_board import EntityBoard
 from birch.ui.graph.relationship_graph import POSITIONS_SETTING, RelationshipGraph
 
 CARDS_TAB, GRAPH_TAB = range(2)
@@ -18,14 +18,7 @@ class CharactersBoard(EntityBoard):
     def __init__(self, parent: QWidget | None = None) -> None:
         self.character_form = CharacterForm()
         super().__init__("character", "characters", self.character_form, parent)
-        form = self.character_form
-        form.character_edited.connect(self._character_edited)
-        form.relationships_changed.connect(self.changed)
-        form.place_added.connect(lambda _place: self.changed.emit())
-
-    def set_story(self, story: Story) -> None:
-        self.character_form.set_story(story)
-        super().set_story(story)
+        self.character_form.relationships_changed.connect(self.changed)
 
     def entities(self) -> list[Character]:
         return self.story.characters
@@ -41,9 +34,6 @@ class CharactersBoard(EntityBoard):
         if isinstance(positions, dict):
             positions.pop(character.id, None)
 
-    def card(self, character: Character) -> Card:
-        return self.character_form.card_for(character)
-
     def search_text(self, character: Character) -> str:
         return " ".join((character.name, character.age, character.birth_date, character.nature, character.notes))
 
@@ -55,21 +45,12 @@ class CharactersBoard(EntityBoard):
                         " with other characters will be deleted too."
         return question
 
-    def show_in_form(self, character: Character | None) -> None:
-        self.character_form.show_character(character)
-
-    def focus_form(self) -> None:
-        self.character_form.focus_name()
-
-    def _character_edited(self, character: Character) -> None:
-        self.update_card(character)
-        self.changed.emit()
-
 
 class CharactersView(QWidget):
     """`changed` means the story's data was edited here."""
 
     changed = Signal()
+    open_requested = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -108,6 +89,7 @@ class CharactersView(QWidget):
         layout.addWidget(self.tabs)
 
         self.board.changed.connect(self._board_changed)
+        self.board.open_requested.connect(self.open_requested)
         self.graph.changed.connect(self.changed)
         self.graph.relationships_changed.connect(self.board.character_form.refresh_relationships)
         self.graph.character_activated.connect(self.open_card)
@@ -117,6 +99,15 @@ class CharactersView(QWidget):
         self.board.set_story(story)
         self.graph.set_story(story)
         self._graph_outdated = False
+
+    def refresh(self) -> None:
+        self.board.refresh()
+        self._graph_outdated = True
+        if self.tabs.currentIndex() == GRAPH_TAB:
+            self._refresh_graph()
+
+    def open_entity(self, character_id: str) -> None:
+        self.open_card(character_id)
 
     def open_card(self, character_id: str) -> None:
         self.tabs.setCurrentIndex(CARDS_TAB)

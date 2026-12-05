@@ -2,32 +2,24 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QRect, QSize, Qt, Signal
-from PySide6.QtGui import QPainter, QPixmap
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QComboBox,
-    QFileDialog,
-    QFormLayout,
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMessageBox,
-    QPlainTextEdit,
     QPushButton,
     QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
-from birch.model.entities import Character, Place, Relationship
-from birch.model.serialization import new_id
-from birch.model.story import Story
-from birch.ui.boards.entity_board import Card, draw_picture
-from birch.ui.boards.pictures import PixmapCache, image_file_filter, load_picture_file
+from birch.model.entities import Character, Relationship
+from birch.ui.boards.entity_board import Card
+from birch.ui.boards.entity_form import EntityForm
 
-PICTURE_SIDE = 120
 MUTUAL_KINDS = ("friend", "best friend", "enemy", "rival", "lover", "spouse", "sibling", "cousin",
                 "colleague", "neighbour", "acquaintance")
 DIRECTIONAL_KINDS = ("parent", "mentor", "boss", "guardian", "protector", "admirer", "creditor")
@@ -145,72 +137,28 @@ class RelationshipRow(QFrame):
         self.changed.emit()
 
 
-class CharacterForm(QWidget):
-    """Edits write straight into the character; signals tell the board what to refresh."""
+class CharacterForm(EntityForm):
+    """Details, picture and relationships of one character."""
 
-    character_edited = Signal(object)  # card text or picture changed
     relationships_changed = Signal()
-    place_added = Signal(object)
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.story = Story()
-        self.character: Character | None = None
-        self.pixmaps = PixmapCache()
-        self._loading = False
+        super().__init__("character", parent)
         self.relationship_rows: list[RelationshipRow] = []
-
-        self.picture_label = QLabel()
-        self.picture_label.setFixedSize(PICTURE_SIDE, PICTURE_SIDE)
-        self.choose_picture_button = QPushButton("Choose picture…")
-        self.choose_picture_button.clicked.connect(self.choose_picture)
-        self.remove_picture_button = QPushButton("Remove picture")
-        self.remove_picture_button.clicked.connect(self.remove_picture)
-        picture_buttons = QVBoxLayout()
-        picture_buttons.addStretch()
-        picture_buttons.addWidget(self.choose_picture_button)
-        picture_buttons.addWidget(self.remove_picture_button)
-        picture_row = QHBoxLayout()
-        picture_row.addWidget(self.picture_label)
-        picture_row.addLayout(picture_buttons)
-        picture_row.addStretch()
-
-        self.name_edit = QLineEdit()
-        self.name_edit.setPlaceholderText("Name")
-        self.age_edit = QLineEdit()
-        self.age_edit.setPlaceholderText("e.g. 34, or “late twenties”")
-        self.birth_date_edit = QLineEdit()
-        self.birth_date_edit.setPlaceholderText("e.g. 12 May 1961, or “the winter of the flood”")
-        for edit, attribute in ((self.name_edit, "name"), (self.age_edit, "age"),
-                                (self.birth_date_edit, "birth_date")):
-            edit.textEdited.connect(lambda text, name=attribute: self._set_text(name, text))
-
-        self.birthplace_combo = QComboBox()
-        self.birthplace_combo.setEditable(True)
-        self.birthplace_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
-        self.birthplace_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.birthplace_combo.setMinimumContentsLength(12)
-        self.birthplace_combo.lineEdit().setPlaceholderText("Pick a place or type a new one")
-        self.birthplace_combo.setToolTip("A new name is added to the story's places")
-        self.birthplace_combo.lineEdit().editingFinished.connect(self.commit_birthplace)
-        self.birthplace_combo.activated.connect(lambda _index: self.commit_birthplace())
-
-        self.nature_edit = QPlainTextEdit()
-        self.nature_edit.setPlaceholderText("Nature, traits, habits, the way they talk…")
-        self.nature_edit.setFixedHeight(90)
-        self.notes_edit = QPlainTextEdit()
-        self.notes_edit.setPlaceholderText("Anything else: background, secrets, what they want…")
-        self.notes_edit.setMinimumHeight(140)
-        for edit, attribute in ((self.nature_edit, "nature"), (self.notes_edit, "notes")):
-            edit.textChanged.connect(lambda edit=edit, name=attribute: self._set_text(name, edit.toPlainText()))
-
-        fields = QFormLayout()
-        fields.addRow("Name", self.name_edit)
-        fields.addRow("Age", self.age_edit)
-        fields.addRow("Born", self.birth_date_edit)
-        fields.addRow("Birthplace", self.birthplace_combo)
-        fields.addRow("Nature", self.nature_edit)
-        fields.addRow("Notes", self.notes_edit)
+        self.add_picture()
+        self.name_edit = self.line_edit("name", "Name")
+        self.age_edit = self.line_edit("age", "e.g. 34, or “late twenties”")
+        self.birth_date_edit = self.line_edit("birth_date", "e.g. 12 May 1961, or “the winter of the flood”")
+        self.birthplace_combo = self.place_combo("birthplace_id")
+        self.nature_edit = self.text_edit("nature", "Nature, traits, habits, the way they talk…", height=90)
+        self.notes_edit = self.text_edit("notes", "Anything else: background, secrets, what they want…",
+                                         minimum=140)
+        self.fields.addRow("Name", self.name_edit)
+        self.fields.addRow("Age", self.age_edit)
+        self.fields.addRow("Born", self.birth_date_edit)
+        self.fields.addRow("Birthplace", self.birthplace_combo)
+        self.fields.addRow("Nature", self.nature_edit)
+        self.fields.addRow("Notes", self.notes_edit)
 
         relationships_title = QLabel("<b>Relationships</b>")
         self.add_relationship_button = QPushButton("Add relationship")
@@ -224,49 +172,18 @@ class CharacterForm(QWidget):
         self.no_relationships_label = QLabel()
         self.no_relationships_label.setWordWrap(True)
         self.no_relationships_label.setEnabled(False)
+        self.content_layout.addSpacing(8)
+        self.content_layout.addLayout(relationships_header)
+        self.content_layout.addWidget(self.no_relationships_label)
+        self.content_layout.addLayout(self.relationships_layout)
+        self.show_entity(None)
 
-        self.content = QWidget()
-        content_layout = QVBoxLayout(self.content)
-        content_layout.setContentsMargins(0, 0, 0, 0)
-        content_layout.addLayout(picture_row)
-        content_layout.addLayout(fields)
-        content_layout.addSpacing(8)
-        content_layout.addLayout(relationships_header)
-        content_layout.addWidget(self.no_relationships_label)
-        content_layout.addLayout(self.relationships_layout)
-        self.nothing_label = QLabel("Select a character, or add one with “New character”.")
-        self.nothing_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.nothing_label.setWordWrap(True)
-        layout = QVBoxLayout(self)
-        layout.addWidget(self.nothing_label)
-        layout.addWidget(self.content)
-        layout.addStretch()
-        self.show_character(None)
-
-    def set_story(self, story: Story) -> None:
-        self.story = story
-        self.pixmaps.clear()
-
-    def show_character(self, character: Character | None) -> None:
-        self._loading = True
-        self.character = character
-        self.content.setVisible(character is not None)
-        self.nothing_label.setVisible(character is None)
-        if character is not None:
-            for edit, value in ((self.name_edit, character.name), (self.age_edit, character.age),
-                                (self.birth_date_edit, character.birth_date)):
-                if edit.text() != value:
-                    edit.setText(value)
-            for edit, value in ((self.nature_edit, character.nature), (self.notes_edit, character.notes)):
-                if edit.toPlainText() != value:
-                    edit.setPlainText(value)
-            self._fill_birthplaces()
-            self._show_picture()
-        self.refresh_relationships()
-        self._loading = False
+    @property
+    def character(self) -> Character | None:
+        return self.entity
 
     def card_for(self, character: Character) -> Card:
-        """Card text and picture; used by the board so both show the same."""
+        """Card text and picture; used by the board and the graph so all show the same."""
         details = []
         if character.age.strip():
             age = character.age.strip()
@@ -280,105 +197,13 @@ class CharacterForm(QWidget):
                     body=character.nature or character.notes,
                     pixmap=self.pixmaps.get(character.picture, self.story.pictures), color_seed=character.id)
 
-    def focus_name(self) -> None:
-        self.name_edit.setFocus()
-        self.name_edit.selectAll()
+    def fill_extra(self, character: Character | None) -> None:
+        self.refresh_relationships()
 
-    def _set_text(self, attribute: str, value: str) -> None:
-        if self._loading or self.character is None:
-            return
-        setattr(self.character, attribute, value)
+    def value_changed(self, attribute: str) -> None:
         if attribute == "name":
             for row in self.relationship_rows:
                 row.update_names()
-            self._show_picture()
-        self.character_edited.emit(self.character)
-
-    # --- birthplace -------------------------------------------------------
-
-    def _fill_birthplaces(self) -> None:
-        combo = self.birthplace_combo
-        combo.blockSignals(True)
-        combo.clear()
-        combo.addItem("", None)
-        for place in sorted(self.story.places, key=lambda item: item.name.casefold()):
-            if place.name.strip():
-                combo.addItem(place.name, place.id)
-        place = self.story.place(self.character.birthplace_id) if self.character else None
-        combo.setCurrentIndex(max(combo.findData(place.id), 0) if place else 0)
-        combo.setEditText(place.name if place else "")
-        combo.blockSignals(False)
-
-    def commit_birthplace(self) -> None:
-        if self._loading or self.character is None:
-            return
-        name = self.birthplace_combo.currentText().strip()
-        if not name:
-            place_id = None
-        else:
-            place = next((item for item in self.story.places if item.name.strip().casefold() == name.casefold()),
-                         None)
-            if place is None:
-                place = Place(name=name)
-                self.story.places.append(place)
-                self.place_added.emit(place)
-            place_id = place.id
-        if place_id != self.character.birthplace_id:
-            self.character.birthplace_id = place_id
-            self._fill_birthplaces()
-            self.character_edited.emit(self.character)
-
-    # --- picture ----------------------------------------------------------
-
-    def _show_picture(self) -> None:
-        if self.character is None:
-            return
-        ratio = self.devicePixelRatioF()
-        canvas = QPixmap(QSize(PICTURE_SIDE, PICTURE_SIDE) * ratio)
-        canvas.setDevicePixelRatio(ratio)
-        canvas.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(canvas)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        draw_picture(painter, QRect(0, 0, PICTURE_SIDE, PICTURE_SIDE), self.card_for(self.character))
-        painter.end()
-        self.picture_label.setPixmap(canvas)
-        self.remove_picture_button.setEnabled(bool(self.character.picture))
-
-    def ask_picture_path(self) -> str:
-        path, _filter = QFileDialog.getOpenFileName(self, "Choose a picture", "", image_file_filter())
-        return path
-
-    def choose_picture(self) -> None:
-        if self.character is None:
-            return
-        path = self.ask_picture_path()
-        if path:
-            self.set_picture_from_file(path)
-
-    def set_picture_from_file(self, path: str) -> bool:
-        loaded = load_picture_file(path)
-        if loaded is None:
-            QMessageBox.warning(self, "Picture", "This file can't be read as a picture.")
-            return False
-        data, extension = loaded
-        name = f"{self.character.id}-{new_id()[:8]}.{extension}"
-        self._drop_picture()
-        self.story.pictures[name] = data
-        self.character.picture = name
-        self._show_picture()
-        self.character_edited.emit(self.character)
-        return True
-
-    def remove_picture(self) -> None:
-        if self.character is not None and self.character.picture:
-            self._drop_picture()
-            self._show_picture()
-            self.character_edited.emit(self.character)
-
-    def _drop_picture(self) -> None:
-        if self.character.picture:
-            self.story.pictures.pop(self.character.picture, None)
-        self.character.picture = ""
 
     # --- relationships ----------------------------------------------------
 

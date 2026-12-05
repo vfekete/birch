@@ -25,6 +25,7 @@ class Place:
     description: str = ""
     details: str = ""
     character_ids: list[str] = field(default_factory=list)
+    picture: str = ""
     id: str = field(default_factory=new_id)
 
 
@@ -45,6 +46,8 @@ class Inspiration:
     notes: str = ""
     tags: list[str] = field(default_factory=list)
     link: str = ""
+    picture: str = ""
+    promoted_to: str = ""  # id of the character, place or event made from it
     id: str = field(default_factory=new_id)
 
 

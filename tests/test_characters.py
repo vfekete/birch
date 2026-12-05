@@ -113,7 +113,7 @@ def test_filter_hides_cards_that_dont_match(qtbot):
     assert hidden == [True, True, False]
     view.board.filter_edit.setText("nobody")
     assert view.board.cards_stack.currentWidget() is view.board.empty_label
-    assert "nobody" in view.board.empty_label.text()
+    assert "match" in view.board.empty_label.text()
 
 
 def test_delete_asks_and_removes_relationships(qtbot, monkeypatch):
@@ -150,19 +150,19 @@ def test_birthplace_creates_or_reuses_a_place(qtbot):
     view = make_view(qtbot, story)
     form = view.board.character_form
     form.birthplace_combo.setEditText("Brno")
-    form.commit_birthplace()
+    form.birthplace_combo.commit()
     assert [place.name for place in story.places] == ["Brno"]
     assert anna.birthplace_id == story.places[0].id
     assert "born in Brno" in view.board.card(anna).subtitle
 
     view.board.select(ben.id)
     form.birthplace_combo.setEditText("  brno ")
-    form.commit_birthplace()
+    form.birthplace_combo.commit()
     assert len(story.places) == 1
     assert ben.birthplace_id == anna.birthplace_id
 
     form.birthplace_combo.setEditText("")
-    form.commit_birthplace()
+    form.birthplace_combo.commit()
     assert ben.birthplace_id is None
 
 
@@ -170,18 +170,18 @@ def test_picture_is_scaled_stored_and_removed(qtbot, tmp_path):
     story, anna, _ben, _clara = sample_story()
     view = make_view(qtbot, story)
     form = view.board.character_form
-    assert form.set_picture_from_file(write_image(tmp_path / "big.png", 2000, 1000))
+    assert form.picture_field.set_picture_from_file(write_image(tmp_path / "big.png", 2000, 1000))
     assert anna.picture.endswith(".jpg")
     image = QImage.fromData(story.pictures[anna.picture])
     assert (image.width(), image.height()) == (MAX_PICTURE_SIDE, MAX_PICTURE_SIDE // 2)
     assert view.board.card(anna).pixmap is not None
 
     first = anna.picture
-    assert form.set_picture_from_file(write_image(tmp_path / "clear.png", 50, 50, alpha=True))
+    assert form.picture_field.set_picture_from_file(write_image(tmp_path / "clear.png", 50, 50, alpha=True))
     assert anna.picture.endswith(".png")
     assert first not in story.pictures
 
-    form.remove_picture_button.click()
+    form.picture_field.remove_button.click()
     assert anna.picture == ""
     assert story.pictures == {}
 
@@ -193,7 +193,7 @@ def test_unreadable_picture_is_reported(qtbot, tmp_path, monkeypatch):
     monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[2]))
     bad = tmp_path / "notes.png"
     bad.write_text("not an image")
-    assert not view.board.character_form.set_picture_from_file(str(bad))
+    assert not view.board.character_form.picture_field.set_picture_from_file(str(bad))
     assert warnings and anna.picture == ""
 
 
