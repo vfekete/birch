@@ -1,4 +1,4 @@
-"""Gallery of a character, place or inspiration: several pictures with captions (in disguise, at night, …)."""
+"""Gallery of a character, place, technology or inspiration: several pictures with captions (in disguise, at night, …)."""
 
 from __future__ import annotations
 

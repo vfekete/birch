@@ -6,14 +6,14 @@ from PySide6.QtCore import QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
 
-from birch.model.entities import Character, Event, GalleryPicture, Inspiration, Place
+from birch.model.entities import Character, Event, GalleryPicture, Inspiration, Place, Technology
 from birch.model.serialization import new_id
 from birch.ui.boards.entity_board import Card, EntityBoard
 from birch.ui.boards.entity_form import EntityForm
 from birch.ui.boards.fields import display_name
 from birch.ui.boards.places_board import link_label, links_html
 
-PROMOTION_KINDS = {"character": "characters", "place": "places", "event": "events"}
+PROMOTION_KINDS = {"character": "characters", "place": "places", "technology": "technologies", "event": "events"}
 
 
 def link_url(text: str) -> QUrl:
@@ -24,7 +24,7 @@ def link_url(text: str) -> QUrl:
 
 
 class InspirationForm(EntityForm):
-    promote_requested = Signal(str)  # "character", "place" or "event"
+    promote_requested = Signal(str)  # "character", "place", "technology" or "event"
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__("inspiration", parent)
@@ -117,7 +117,7 @@ class InspirationsBoard(EntityBoard):
                          *(f"#{tag}" for tag in inspiration.tags)))
 
     def promote(self, kind: str):
-        """Makes a character, place or event from the selected inspiration and shows it."""
+        """Makes a character, place, technology or event from the selected inspiration and shows it."""
         inspiration: Inspiration = self.current_entity
         if inspiration is None:
             return None
@@ -126,6 +126,8 @@ class InspirationsBoard(EntityBoard):
             created = Character(name=inspiration.title, notes=notes)
         elif kind == "place":
             created = Place(name=inspiration.title, description=notes)
+        elif kind == "technology":
+            created = Technology(name=inspiration.title, description=notes)
         else:
             created = Event(title=inspiration.title, notes=notes)
         if hasattr(created, "picture") and inspiration.picture in self.story.pictures:
