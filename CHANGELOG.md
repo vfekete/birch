@@ -2,6 +2,31 @@
 
 Follows [semantic versioning](https://semver.org).
 
+## 1.4.0 — Status bar
+- The status bar is split into sections and its first one follows what's
+  on screen:
+  - Chapters: “Chapter 5 of 27: Letters · 3,577 words”; with the Notes
+    tab, how many notes (and how many the Story check looks at); with the
+    Story check tab, its summary (“27 chapters on “Main”: 1 warning”).
+  - Characters: characters and relationships; Places: places; Events:
+    events, how many are on the timeline and how many no chapter tells;
+    Timeline: the variant, its boxes, lanes, links and unit;
+    Inspirations: how many there are and how many became story.
+  - Read-only, spelling language (Chapters only), pages and words follow.
+    Messages (“Saved …”) still show for a few seconds in the first section.
+- Story check: the summary moved to the status bar, “Check again” to the
+  bottom of the panel (disabled while checking; its tooltip explains how
+  Birch checks). The ? and ✕ buttons are gone — the tab bar already does
+  what ✕ did.
+- Switching the timeline variant re-runs the Story check.
+- Chapters layout: the toolbar sits right above the text (and minimap);
+  the Chapters / Notes / Story check tabs start at the top, level with the
+  section list.
+- The toolbar is shorter so it fits beside the left column: B, I, U (drawn
+  bold, italic, underlined) and − / + for zoom. Menus keep the full names.
+  Fixed: B, I and U turned back into “Bold”, “Italic”, “Underline” as soon
+  as the cursor moved.
+
 ## 1.3.0 — Book layout
 - Paragraphs are justified: every line but a paragraph's last is stretched
   to the full width, as in printed books, in the editor and in every

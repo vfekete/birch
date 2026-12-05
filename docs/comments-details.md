@@ -345,3 +345,13 @@ manuscript of millions of words would take many minutes, so:
 - Measuring this, note that `QTest.qWait()` keeps the GIL: a Python
   thread makes no progress inside it. The application's own event loop,
   `QEventLoop.exec()` and `QMenu.exec()` release it.
+
+## src/birch/ui/main_window.py
+
+### [14] Status bar separators
+Qt style sheets paint `border-left: 1px solid …` on a QLabel only if the
+label's whole border already has a style: `border-left` alone draws nothing.
+So the segments set `border: 0 solid <colour>` and then widen the left side.
+The colour is mixed from the palette in Python (30 % text on the window
+colour) rather than `palette(mid)`, and re-set after every theme change,
+because style sheets don't follow palette changes on their own.

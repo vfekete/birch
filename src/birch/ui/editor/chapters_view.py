@@ -1,8 +1,8 @@
-"""The Chapters section: toolbar, chapter list + search on the left, draft editor or page view, minimap."""
+"""The Chapters section: chapter list + search on the left; toolbar over the draft editor or page view, minimap."""
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, Qt, QTimer, Signal
+from PySide6.QtCore import QLocale, QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QKeyEvent, QKeySequence, QTextCursor, QTextDocument
 from PySide6.QtWidgets import (
     QApplication,
@@ -64,6 +64,7 @@ class ChaptersView(QWidget):
     page_view_toggled = Signal(bool)  # the window stores it in Settings
     translate_requested = Signal()  # the window asks about privacy and shows the result
     message = Signal(str)
+    status_changed = Signal(str)  # what the window's status bar shows for this view (see status_text)
     open_requested = Signal(str)  # a character, place or event to show on its board
     notes_changed = Signal()  # a note was added, edited or deleted
 
@@ -112,12 +113,19 @@ class ChaptersView(QWidget):
         left.addWidget(self.search_panel)
         left.setChildrenCollapsible(False)
 
+        # The toolbar sits right above the text it works on; the left column's tabs start at the
+        # top, level with the window's section list.
+        text_row = QHBoxLayout()
+        text_row.setContentsMargins(0, 0, 0, 0)
+        text_row.setSpacing(2)
+        text_row.addWidget(self.text_stack)
+        text_row.addWidget(self.minimap)
         editor_area = QWidget()
-        editor_layout = QHBoxLayout(editor_area)
+        editor_layout = QVBoxLayout(editor_area)
         editor_layout.setContentsMargins(0, 0, 0, 0)
-        editor_layout.setSpacing(2)
-        editor_layout.addWidget(self.text_stack)
-        editor_layout.addWidget(self.minimap)
+        editor_layout.setSpacing(0)
+        editor_layout.addWidget(self.toolbar)
+        editor_layout.addLayout(text_row, 1)
 
         self.splitter = QSplitter()
         self.splitter.addWidget(left)
@@ -128,7 +136,6 @@ class ChaptersView(QWidget):
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.toolbar)
         layout.addWidget(self.splitter)
 
         self._word_count_timer = QTimer(self)
@@ -136,6 +143,7 @@ class ChaptersView(QWidget):
         self._word_count_timer.setInterval(WORD_COUNT_DELAY_MS)
         self._word_count_timer.timeout.connect(self.start_word_count)
         self._word_count_task: Task | None = None
+        self._status_chapter = -2  # the chapter the status bar last showed
         self._layout_task: Task | None = None
         self._rest_layout_task: Task | None = None
         self._replacing_layout = False
@@ -179,7 +187,9 @@ class ChaptersView(QWidget):
         panel.new_chapter_requested.connect(self.new_chapter)
         self.search_panel.hit_activated.connect(self.select_range)
         self.search_panel.closed.connect(self.focus_text)
-        self.story_check.closed.connect(lambda: self.show_story_check(False))
+        self.story_check.status_changed.connect(self._emit_status)
+        self.left_tabs.currentChanged.connect(self._emit_status)
+        self.notes_panel.changed.connect(self._emit_status)
         self.editor.note_marks = self.note_marks
         self.editor.note_clicked = self.open_note
         self.note_marks.changed.connect(self.editor.viewport().update)
@@ -262,10 +272,18 @@ class ChaptersView(QWidget):
         self.style_combo.activated.connect(
             lambda index: self.set_paragraph_level(self.style_combo.itemData(index)))
         toolbar.addWidget(self.style_combo)
-        for key, label in (("bold", "B"), ("italic", "I"), ("underline", "U")):
-            action = self.actions[key]
-            toolbar.addAction(action)
-            toolbar.widgetForAction(action).setText(label)
+        # Short toolbar labels go into iconText: a button's own setText is overwritten each time its
+        # action changes (enabled, checked), and the menus keep the full names.
+        for key, label in (("bold", "B"), ("italic", "I"), ("underline", "U"), ("zoom_out", "−"), ("zoom_in", "+")):
+            self.actions[key].setIconText(label)
+        for key in ("bold", "italic", "underline"):
+            toolbar.addAction(self.actions[key])
+            button = toolbar.widgetForAction(self.actions[key])
+            font = button.font()
+            font.setBold(key == "bold")
+            font.setItalic(key == "italic")
+            font.setUnderline(key == "underline")
+            button.setFont(font)
         toolbar.addSeparator()
         toolbar.addAction(self.actions["new_chapter"])
         toolbar.addAction(self.actions["scene_break"])
@@ -645,9 +663,38 @@ class ChaptersView(QWidget):
         counts = self.chapter_counts[1:] if len(self.chapter_counts) == len(index) + 1 else []
         current = index.index_at(self.editor.textCursor().position())
         self.chapter_panel.set_chapters(index.titles, counts, current)
+        self._emit_status()
+
+    def status_text(self) -> str:
+        """A one-line summary of the left column's current tab, for the window's status bar."""
+        tab = self.left_tabs.currentWidget()
+        if tab is self.story_check:
+            return self.story_check.status_text
+        if tab is self.notes_panel:
+            notes = self.story_check.story.notes
+            checked = sum(1 for note in notes if note.check)
+            text = f"{len(notes)} {'note' if len(notes) == 1 else 'notes'}"
+            return f"{text} · {checked} checked in the Story check" if checked else text
+        titles = self.chapter_index.titles
+        if not titles:
+            return "No chapters yet"
+        current = self.chapter_index.index_at(self.editor.textCursor().position())
+        if not 0 <= current < len(titles):
+            return f"{len(titles)} {'chapter' if len(titles) == 1 else 'chapters'}"
+        text = f"Chapter {current + 1} of {len(titles)}: {titles[current] or 'Untitled'}"
+        counts = self.chapter_counts[1:] if len(self.chapter_counts) == len(titles) + 1 else []
+        if counts:
+            text += f" · {QLocale().toString(counts[current])} {'word' if counts[current] == 1 else 'words'}"
+        return text
+
+    def _emit_status(self, *_args) -> None:
+        self.status_changed.emit(self.status_text())
 
     def _update_current_chapter(self) -> None:
         current = self.chapter_index.index_at(self.editor.textCursor().position())
+        if current != self._status_chapter:
+            self._status_chapter = current
+            self._emit_status()
         self.story_check.set_chapter(current)
         if current != self.chapter_panel.list.currentRow():
             self.chapter_panel.list.blockSignals(True)

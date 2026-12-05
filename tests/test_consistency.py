@@ -216,6 +216,44 @@ def test_story_check_keeps_the_text_width(chapters_view):
     chapters_view.actions["story_check"].trigger()
     assert chapters_view.story_check.isVisible()
     assert chapters_view.editor.viewport().width() == width
-    chapters_view.story_check.closed.emit()
+    chapters_view.actions["story_check"].trigger()
     assert not chapters_view.actions["story_check"].isChecked()
     assert chapters_view.left_tabs.currentWidget() is chapters_view.chapter_panel
+
+
+def test_story_check_has_only_check_again_below_its_tabs(chapters_view):
+    from PySide6.QtWidgets import QToolButton
+    panel = chapters_view.story_check
+    assert not [button for button in panel.findChildren(QToolButton) if button.parent() is panel]
+    layout = panel.layout()
+    assert layout.itemAt(0).widget() is panel.tabs
+    assert layout.itemAt(layout.count() - 1).layout().indexOf(panel.refresh_button) >= 0
+
+
+def test_status_bar_follows_the_section(qtbot, window):
+    story, timeline, _people = sample_story()
+    story.manuscript_html = MANUSCRIPT
+    window.document.story = story
+    window.document.story_replaced.emit()
+    qtbot.waitUntil(lambda: not window._loading_story)
+    view = window.chapters_view
+    view.go_to_chapter(1)
+    assert window.context_label.text().startswith("Chapter 2 of 3: Two")
+    assert window.spelling_label.isVisible() == bool(window.spelling_label.text())
+    view.actions["story_check"].trigger()
+    view.story_check.run_to_end()
+    warnings = len(view.story_check.analysis.warnings)
+    assert window.context_label.text() == (
+        f"3 chapters on “Main”: {warnings} {'warning' if warnings == 1 else 'warnings'}")
+    assert not view.story_check.refresh_button.isHidden() and view.story_check.refresh_button.isEnabled()
+    window.show_section("characters")
+    assert window.context_label.text() == "4 characters · 0 relationships"
+    assert not window.spelling_label.isVisible()
+    window.show_section("events")
+    assert window.context_label.text() == "2 events · 2 on the timeline · 0 told in no chapter"
+    window.show_section("timeline")
+    assert window.context_label.text().startswith("“Main” · 2 boxes on 2 lanes")
+    window.show_section("places")
+    assert window.context_label.text() == "1 place"
+    window.statusBar().showMessage("Saved", 1000)
+    assert window.statusBar().currentMessage() == "Saved"

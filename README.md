@@ -22,6 +22,9 @@ characters, places, events, inspirations and timelines, all in one file.
 - **Story check** (Ctrl+Shift+K): who is mentioned where, who met whom
   when, who knows what, and warnings. Rule-based, nothing leaves the
   computer (only Translate sends the text you select, after asking).
+- **Status bar** that follows what's on screen: the chapter you're in and
+  its words, the Story check's warnings, or how many characters, events,
+  timeline boxes… a board holds.
 
 Help → Keyboard shortcuts (F1) lists every shortcut and mouse gesture.
 File → Open read-only… opens a story without any risk of changing it.
