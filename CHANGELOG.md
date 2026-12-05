@@ -9,8 +9,8 @@ Follows [semantic versioning](https://semver.org).
   - Every note has its own colour. A small dot in that colour marks where
     its passage starts (several notes on the same words get dots side by
     side); the text itself keeps its background. Hovering a dot underlines
-    the whole passage with a dashed line in the note's colour, as does
-    selecting the note; clicking the dot opens the note.
+    the whole passage with a dashed line in the note's colour (only while
+    the mouse is on it); clicking the dot opens the note.
   - A Notes tab beside Chapters lists every note in text order with its
     chapter and words; the note has a title, your text, links to
     characters, places, events and inspirations, Go to passage and Delete.

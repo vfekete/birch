@@ -384,3 +384,18 @@ def test_controls_that_cannot_act_are_off(three):
     assert not actions["zoom_in"].isEnabled() and actions["zoom_reset"].isEnabled()
     three.editor.set_zoom(25)
     assert not actions["zoom_out"].isEnabled()
+
+
+def test_only_hovering_underlines(three, monkeypatch):
+    from birch.ui.editor import note_marks
+    river = noted(three, "the river")
+    underlined = []
+    monkeypatch.setattr(note_marks, "_underline_range", lambda _painter, _document, _clip, start, end:
+                        underlined.append((start, end)))
+    three.select_range(passage(three, "river")[0] + 1, passage(three, "river")[0] + 1)
+    assert three.note_marks.selected == river.id  # the cursor in the passage selects the note…
+    three.editor.grab()
+    assert underlined == []  # …but doesn't underline it
+    three.note_marks.hover(river.id)
+    three.editor.grab()
+    assert underlined and underlined[-1] == three.note_marks.range(river.id)

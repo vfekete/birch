@@ -1,6 +1,6 @@
 """Where the notes' passages are in the manuscript, kept up to date while the text is edited, and
 how they're drawn: a small dot in the note's colour where its passage starts; hovering the dot (or
-selecting the note) underlines the whole passage with a dashed line in that colour.
+underlines the whole passage with a dashed line in that colour, only while the mouse is there.
 
 Each note's passage is a QTextCursor selection: Qt moves its ends with every edit, so a note stays
 on its words when text is typed or deleted before or inside it. The positions go into the story
@@ -244,15 +244,13 @@ def is_dark_palette(palette) -> bool:
 
 def paint_note_marks(painter: QPainter, document: QTextDocument, clip: QRectF, marks: NoteMarks | None,
                      dark: bool, screen_scale: float = 1.0) -> None:
-    """Dots where notes start, and a dashed underline under the hovered and the selected note."""
+    """Dots where notes start, and a dashed underline under the note whose dot the mouse is on."""
     if marks is None or not marks.cursors:
         return
     painter.save()
-    for note_id in {marks.hovered, marks.selected} - {None}:
-        found = marks.range(note_id)
-        if found is None or found[1] <= found[0]:
-            continue
-        pen = QPen(marks.colors.get(note_id, QColor("orange")), 1.6 / screen_scale, Qt.PenStyle.DashLine)
+    found = marks.range(marks.hovered) if marks.hovered else None
+    if found is not None and found[1] > found[0]:
+        pen = QPen(marks.colors.get(marks.hovered, QColor("orange")), 1.6 / screen_scale, Qt.PenStyle.DashLine)
         pen.setDashPattern([3.0, 2.0])
         painter.setPen(pen)
         _underline_range(painter, document, clip, *found)
