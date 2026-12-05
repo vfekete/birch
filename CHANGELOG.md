@@ -2,6 +2,10 @@
 
 Follows [semantic versioning](https://semver.org).
 
+## 1.6.1 — Timeline last
+- Timeline is the last section, after Inspirations: the boards come first,
+  then the view that ties their events together in time.
+
 ## 1.6.0 — Objects
 - New section **Objects**, after Technology: special things — a sword,
   a pistol, a locket — with a name, a description, a card picture and a

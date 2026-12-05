@@ -69,8 +69,8 @@ SECTIONS = (
     Section("technologies", "Technology", "Ideas for devices, machines and inventions, used or not.", "1.5.0"),
     Section("objects", "Objects", "Special things — a sword, a pistol, a locket — used or not.", "1.6.0"),
     Section("events", "Events", "Ideas tied to 'some time during the story'.", "0.8.0"),
-    Section("timeline", "Timeline", "What happens when and leads to what, in several variants.", "0.9.0"),
     Section("inspirations", "Inspirations", "Seemingly unrelated ideas to turn into story later.", "0.8.0"),
+    Section("timeline", "Timeline", "What happens when and leads to what, in several variants.", "0.9.0"),
 )
 
 
