@@ -33,8 +33,12 @@ Follows [semantic versioning](https://semver.org).
 - Events are linked to chapters by title (also in the event's form:
   Chapters). After renaming a chapter, its links show as a red “missing
   chapter”; right-click it to link them to another chapter.
-- `tests/mock-data/mock-story.birch`: a Lorem Ipsum story that uses every
-  part of Birch, made by `scripts/make_mock_story.py`.
+- The chapters graph runs top to bottom (chapters left, events right), so
+  long books stay readable; Fit and Ctrl+wheel zoom it.
+- Test stories in `tests/mock-data`: Bram Stoker's *Dracula* split into
+  chapters, characters, places, 154 dated events and a calendar timeline
+  (`scripts/make_dracula_story.py`), and a Lorem Ipsum story that uses
+  every part of Birch (`scripts/make_mock_story.py`).
 
 ## 0.8.0 — Places, Events and Inspirations boards
 - Three new boards, each with cards, a filter and a form beside them, like

@@ -161,6 +161,7 @@ class TimelineView(QWidget):
         self.story = Story()
         self.chapter_titles: Callable[[], list[str]] = lambda: []
         self._filling = False
+        self._fit_pending = False  # fit once the view is shown at its real size
 
         self.variant_combo = QComboBox()
         self.variant_combo.setEditable(True)
@@ -256,13 +257,18 @@ class TimelineView(QWidget):
         self.chapters_graph = ChaptersGraph()
         chapters_hint = QLabel("Which chapters tell which events. Lines that cross: the story is told out of "
                                "order. Shift+drag between a chapter and an event to link them · right-click "
-                               "to remove · double-click to open")
+                               "to remove · double-click to open · Ctrl+wheel to zoom")
         chapters_hint.setEnabled(False)
         chapters_hint.setWordWrap(True)
+        chapters_fit = QPushButton("Fit")
+        chapters_fit.clicked.connect(self.chapters_graph.fit)
+        chapters_bar = QHBoxLayout()
+        chapters_bar.addWidget(chapters_fit)
+        chapters_bar.addWidget(chapters_hint, 1)
         chapters_page = QWidget()
         chapters_layout = QVBoxLayout(chapters_page)
         chapters_layout.setContentsMargins(6, 6, 6, 6)
-        chapters_layout.addWidget(chapters_hint)
+        chapters_layout.addLayout(chapters_bar)
         chapters_layout.addWidget(self.chapters_graph, 1)
 
         self.tabs = QTabWidget()
@@ -302,11 +308,12 @@ class TimelineView(QWidget):
         if not story.timelines:
             story.timelines.append(Timeline())
         self.form.set_story(story)
-        self.show_current(fit=True)
+        self._fit_pending = True
+        self.show_current(fit=self.isVisible())
 
     def refresh(self) -> None:
         """Shows edits made elsewhere (event titles, chapters)."""
-        self.show_current()
+        self.show_current(fit=self._fit_pending and self.isVisible())
 
     def select_variant(self, timeline: Timeline) -> None:
         self.story.document_settings[VARIANT_SETTING] = timeline.id
@@ -338,9 +345,12 @@ class TimelineView(QWidget):
         self.form.timeline = timeline
         self.graph.show_timeline(self.story, timeline, compare)
         if fit:
+            self._fit_pending = False
             self.graph.fit()
         if self.tabs.currentIndex() == CHAPTERS_TAB:
             self.chapters_graph.show_story(self.story, timeline, self.chapter_titles())
+            if fit:
+                self.chapters_graph.fit()
 
     def _variant_chosen(self, index: int) -> None:
         timeline = next((item for item in self.story.timelines if item.id == self.variant_combo.itemData(index)),

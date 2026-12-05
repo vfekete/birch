@@ -43,7 +43,7 @@ from birch.ui.graph.time_axis import span_label, tick_step, ticks, time_label
 
 LANE_HEIGHT = 64
 NODE_HEIGHT = 46
-NODE_MIN_WIDTH = 10
+NODE_MIN_WIDTH = 3  # wider would overlap the next day's box when zoomed out
 AXIS_HEIGHT = 34
 DEFAULT_PIXELS_PER_UNIT = 80.0
 MIN_PIXELS_PER_UNIT, MAX_PIXELS_PER_UNIT = 0.5, 600.0
@@ -246,7 +246,7 @@ class TimelineEdgeItem(QGraphicsPathItem):
         target_rect = self.target.sceneBoundingRect().adjusted(3, 3, -3, -3)
         start = QPointF(source_rect.right(), source_rect.center().y())
         end = QPointF(target_rect.left(), target_rect.center().y())
-        bend = max(abs(end.x() - start.x()) / 2, 40)
+        bend = max(abs(end.x() - start.x()) / 2, 12)  # small for close boxes, or the curve loops
         path = QPainterPath(start)
         path.cubicTo(start + QPointF(bend, 0), end - QPointF(bend, 0), end)
         self.prepareGeometryChange()

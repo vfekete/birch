@@ -1,4 +1,4 @@
-"""Chapters graph: chapters in reading order on top, events in timeline order below, lines between.
+"""Chapters graph: chapters in reading order on the left, events in timeline order on the right.
 
 Lines that cross show where the story is told out of order (flashbacks, parallel threads).
 """
@@ -15,6 +15,7 @@ from PySide6.QtGui import (
     QPainterPathStroker,
     QPalette,
     QPen,
+    QWheelEvent,
 )
 from PySide6.QtWidgets import (
     QGraphicsItem,
@@ -37,12 +38,13 @@ from birch.ui.boards.entity_board import seed_color
 from birch.ui.graph.items import palette_of
 from birch.ui.graph.time_axis import time_label
 
-BOX_WIDTH = 160
+BOX_WIDTH = 240
 BOX_HEIGHT = 46
-GAP = 24
-EVENTS_Y = 220
+GAP = 12
+EVENTS_X = BOX_WIDTH + 320  # room for the lines to cross visibly
 MISSING_COLOR = QColor("#d0453a")
 CHAPTER, EVENT, MISSING = "chapter", "event", "missing"
+MIN_ZOOM = 0.05
 
 
 def event_times(timeline: Timeline) -> dict[str, float]:
@@ -123,8 +125,8 @@ class Box(QGraphicsObject):
 
 class LinkItem(QGraphicsLineItem):
     def __init__(self, graph: ChaptersGraph, chapter: Box, event_box: Box) -> None:
-        super().__init__(QLineF(chapter.pos() + QPointF(BOX_WIDTH / 2, BOX_HEIGHT),
-                                event_box.pos() + QPointF(BOX_WIDTH / 2, 0)))
+        super().__init__(QLineF(chapter.pos() + QPointF(BOX_WIDTH, BOX_HEIGHT / 2),
+                                event_box.pos() + QPointF(0, BOX_HEIGHT / 2)))
         self.graph = graph
         self.chapter = chapter
         self.event_box = event_box
@@ -197,22 +199,25 @@ class ChaptersGraph(QGraphicsView):
         scene.clear()
         self._connect_line = None
         self.chapter_boxes, self.event_boxes, self.links = [], {}, []
-        for index, title in enumerate(self.chapter_titles):
-            self._add_box(Box(self, CHAPTER, index, title or "Untitled chapter", f"Chapter {index + 1}", "",
-                              link_title=title), index, 0)
-            self.chapter_boxes.append(self._last_box)
         known = set(self.chapter_titles)
         missing = list(dict.fromkeys(title for event in self.story.events for title in event.chapters
                                      if title not in known))
+        # Chapters are spread over the height of the events column, so the lines run mostly across.
+        chapter_count = len(self.chapter_titles) + len(missing)
+        spread = max(len(self.story.events), chapter_count) / max(chapter_count, 1)
+        for index, title in enumerate(self.chapter_titles):
+            self._add_box(Box(self, CHAPTER, index, title or "Untitled chapter", f"Chapter {index + 1}", "",
+                              link_title=title), 0, index * spread)
+            self.chapter_boxes.append(self._last_box)
         for offset, title in enumerate(missing):
             self._add_box(Box(self, MISSING, title, title, "missing chapter", "", link_title=title),
-                          len(self.chapter_titles) + offset, 0)
+                          0, (len(self.chapter_titles) + offset) * spread)
             self.chapter_boxes.append(self._last_box)
         times = event_times(self.timeline)
         for index, event in enumerate(self.ordered_events()):
             when = time_label(self.timeline, times[event.id]) if event.id in times else "not on this timeline"
-            self._add_box(Box(self, EVENT, event.id, event.title.strip() or "Untitled", when, event.id), index,
-                          EVENTS_Y)
+            self._add_box(Box(self, EVENT, event.id, event.title.strip() or "Untitled", when, event.id),
+                          EVENTS_X, index)
             self.event_boxes[event.id] = self._last_box
         for event in self.story.events:
             for chapter_box in self.chapter_boxes:
@@ -224,15 +229,15 @@ class ChaptersGraph(QGraphicsView):
             hint = QGraphicsSimpleTextItem("No chapters or events yet.")
             hint.setBrush(palette_of(self).color(QPalette.ColorRole.PlaceholderText))
             scene.addItem(hint)
-        for title, y in (("Chapters, in reading order", -28), ("Events, in timeline order", EVENTS_Y - 28)):
+        for title, x in (("Chapters, in reading order", 0), ("Events, in timeline order", EVENTS_X)):
             label = QGraphicsSimpleTextItem(title)
             label.setBrush(palette_of(self).color(QPalette.ColorRole.PlaceholderText))
-            label.setPos(0, y)
+            label.setPos(x, -28)
             scene.addItem(label)
         self.setSceneRect(scene.itemsBoundingRect().adjusted(-20, -20, 20, 20))
 
-    def _add_box(self, box: Box, column: int, y: float) -> None:
-        box.setPos(column * (BOX_WIDTH + GAP), y)
+    def _add_box(self, box: Box, x: float, row: float) -> None:
+        box.setPos(x, row * (BOX_HEIGHT + GAP))
         self.scene().addItem(box)
         self._last_box = box
 
@@ -292,6 +297,26 @@ class ChaptersGraph(QGraphicsView):
             return None
         chapter, event_box = (first, second) if second.kind == EVENT else (second, first)
         return chapter.link_title, event_box.key
+
+    def fit(self) -> None:
+        """Everything in view if it fits readably; else the full width, from the top."""
+        bounds = self.scene().itemsBoundingRect().adjusted(-20, -20, 20, 20)
+        if bounds.isEmpty():
+            return
+        self.resetTransform()
+        scale = min(1.0, self.viewport().width() / bounds.width(), self.viewport().height() / bounds.height())
+        scale = max(scale, min(1.0, self.viewport().width() / bounds.width(), 0.6))
+        self.scale(scale, scale)
+        self.centerOn(bounds.center().x(), bounds.top() + self.viewport().height() / scale / 2)
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            factor = 1.15 ** (event.angleDelta().y() / 120)
+            zoom = self.transform().m11() * factor
+            if MIN_ZOOM <= zoom <= 1.5:
+                self.scale(factor, factor)
+            return
+        super().wheelEvent(event)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         box = self.box_at(self.mapToScene(event.position().toPoint()))
