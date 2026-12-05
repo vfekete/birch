@@ -30,17 +30,19 @@ uv sync --quiet --group build
 rm -rf src/deployment "$SPEC" "src/$NAME.bin" src/*.dist src/*.build src/*.onefile-build
 
 # Two calls: --init writes the spec, we add extra Nuitka args, then the real build (see docs/comments-details.md [4]).
-uv run --group build pyside6-deploy --init -f --name "$NAME" -c "$SPEC" src/main.py
+# --mode onefile: one executable file (pyside6-deploy 6.12 defaults to a standalone folder).
+uv run --group build pyside6-deploy --init -f --mode onefile --name "$NAME" -c "$SPEC" src/main.py
+grep -q "^mode = onefile" "$SPEC" || { echo "$SPEC is not in onefile mode" >&2; exit 1; }
+# Nuitka notes that a Linux onefile binary can't carry this icon; the app sets its window icon itself.
 sed -i -E "s|^icon = .*|icon = ${ICON}|" "$SPEC"
-sed -i -E "0,/^mode = standalone/s//mode = onefile/" "$SPEC"
-grep -q "^mode = onefile" "$SPEC" || { echo "Could not switch $SPEC to onefile mode" >&2; exit 1; }
 EXTRA_ARGS="--include-data-files=${ROOT}/splash/birch-splash=birch-splash"
 EXTRA_ARGS+=" --include-data-files=${ICON}=birch/resources/icon.png"
 EXTRA_ARGS+=" --include-data-dir=${ROOT}/assets/fonts=birch/fonts"  # loaded at startup, never installed
 sed -i -E "s|^extra_args = (.*)|extra_args = \1 ${EXTRA_ARGS}|" "$SPEC"
 
 # --no-install: deps come from the uv "build" group; pyside6-deploy would call pip, which uv venvs lack.
-uv run --group build pyside6-deploy -c "$SPEC" -f --no-install --name "$NAME" src/main.py
+# pyside6-deploy also notes it found no Qt project file (src/*.pyproject): none is needed, all is passed here.
+uv run --group build pyside6-deploy -c "$SPEC" -f --no-install --mode onefile --name "$NAME" src/main.py
 
 mkdir -p dist
 mv "src/$NAME.bin" "dist/$NAME"
