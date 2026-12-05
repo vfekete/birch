@@ -337,7 +337,22 @@ class ManuscriptEditor(QTextEdit):
     def canInsertFromMimeData(self, source: QMimeData) -> bool:
         return source.hasHtml() or source.hasText()
 
+    def createMimeDataFromSelection(self) -> QMimeData:
+        """Copy, cut and drag: notes inside the selection are remembered, so a paste of the same text
+        gives them back their passage if it was cut."""
+        cursor = self.textCursor()
+        if self.note_marks is not None and cursor.hasSelection():
+            start, end = cursor.selectionStart(), cursor.selectionEnd()
+            self.note_marks.park(start, end, self.document().toPlainText()[start:end])
+        return super().createMimeDataFromSelection()
+
     def insertFromMimeData(self, source: QMimeData) -> None:
+        start = self.textCursor().selectionStart()
+        self._insert_mime_data(source)
+        if self.note_marks is not None and self.note_marks.parked:
+            self.note_marks.attach_parked(start, self.textCursor().position())
+
+    def _insert_mime_data(self, source: QMimeData) -> None:
         if source.hasHtml():
             cleaned = QMimeData()
             cleaned.setHtml(IMAGE_TAG.sub("", source.html()))

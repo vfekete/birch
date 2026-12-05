@@ -183,6 +183,10 @@ class ChaptersView(QWidget):
         self.notes_panel.jump_requested.connect(self.select_range)
         self.notes_panel.changed.connect(self.notes_changed)
         self.notes_panel.changed.connect(self.story_check.mark_outdated)
+        self.notes_panel.changed.connect(self.story_check.show_chapter)
+        self.story_check.note_requested.connect(self.open_note)
+        self._chapter_count = 0
+        self.chapter_index.changed.connect(self._bring_back_notes_after_undo)
         self.editor.cursorPositionChanged.connect(self._select_note_at_cursor)
         self.editor.copyAvailable.connect(lambda available: self.actions["add_note"].setEnabled(
             available and not self.read_only))
@@ -652,25 +656,32 @@ class ChaptersView(QWidget):
 
     def _after_chapter_change(self, select: int, text: str) -> None:
         self._chapters_changed()
+        self.notes_panel.refresh()  # new order, or a passage gone with its chapter
         self.go_to_chapter(select)
         self.message.emit(text)
 
     def move_chapter(self, source: int, target: int) -> None:
         if self.read_only:
             return
+        kept = self.note_marks.keep()
         chapters.move_chapter(self.document, source, target)
+        self.note_marks.restore(kept)
         self._after_chapter_change(target, "Chapter moved (Ctrl+Z to undo)")
 
     def duplicate_chapter(self, index: int) -> None:
         if self.read_only:
             return
+        kept = self.note_marks.keep()
         chapters.duplicate_chapter(self.document, index)
+        self.note_marks.restore(kept)
         self._after_chapter_change(index + 1, "Chapter duplicated")
 
     def delete_chapter(self, index: int) -> None:
         if self.read_only:
             return
+        kept = self.note_marks.keep()
         chapters.delete_chapter(self.document, index)
+        self.note_marks.restore(kept)  # its notes are parked: pasting the chapter brings them back
         remaining = len(self.chapter_index)
         self._after_chapter_change(min(index, remaining - 1), "Chapter deleted (Ctrl+Z to undo)")
 
@@ -694,7 +705,10 @@ class ChaptersView(QWidget):
             return
         if after_index < 0:
             after_index = len(self.chapter_index) - 1
+        kept = self.note_marks.keep()
         chapters.insert_chapters(self.document, after_index, contents)
+        self.note_marks.restore(kept)
+        self.note_marks.attach_parked_chapters()
         self._after_chapter_change(after_index + 1, f"Pasted {len(contents)} chapter(s)")
 
     # --- search -----------------------------------------------------------
@@ -735,6 +749,15 @@ class ChaptersView(QWidget):
         self.notes_panel.set_read_only(read_only)
 
     # --- notes ----------------------------------------------------------------
+
+    def _bring_back_notes_after_undo(self) -> None:
+        """Undoing a chapter delete brings the chapter back; its parked notes go with it. Only when the
+        number of chapters changes, so typing never pays for it."""
+        count = len(self.chapter_index)
+        if count != self._chapter_count:
+            self._chapter_count = count
+            if self.note_marks.parked:
+                self.note_marks.attach_parked_chapters()
 
     def chapter_title_at(self, position: int) -> str:
         index = self.chapter_index.index_at(position)

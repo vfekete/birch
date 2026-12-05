@@ -1,4 +1,6 @@
 import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QMessageBox
 from PySide6.QtGui import QTextCursor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QGraphicsItem
@@ -219,3 +221,100 @@ def test_read_only_switch_in_the_file_menu(qtbot, window):
     assert window.chapters_view.actions["bold"].isEnabled()
     window.boards["places"].new_button.click()
     assert len(window.document.story.places) == 1
+
+
+# --- notes follow their text ------------------------------------------------------------------
+
+THREE = ("<h1>One</h1><p>Anna walks to the river alone.</p><h1>Two</h1><p>Ben waits at the bridge.</p>"
+         "<h1>Three</h1><p>Clara sleeps.</p>")
+
+
+def noted(view, text):
+    view.select_range(*passage(view, text))
+    view.add_note()
+    return view.notes_panel.note
+
+
+def passage_of(view, note):
+    return view.passage_text(*view.note_marks.range(note.id))
+
+
+@pytest.fixture
+def three(qtbot):
+    view = ChaptersView()
+    qtbot.addWidget(view)
+    view.resize(1200, 700)
+    view.show()
+    view.editor.setHtml(THREE)
+    view.refresh_chapters()
+    story = Story()
+    view.notes_panel.set_story(story)
+    view.story_check.set_story(story)  # as the window does: both panels share the story
+    return view
+
+
+def test_notes_move_with_their_chapter(three):
+    river, bridge = noted(three, "the river"), noted(three, "the bridge")
+    three.move_chapter(0, 2)
+    assert three.chapter_index.titles == ["Two", "Three", "One"]
+    assert passage_of(three, river) == "the river" and passage_of(three, bridge) == "the bridge"
+    three.duplicate_chapter(2)  # One again, at the end
+    start = three.note_marks.range(river.id)[0]
+    assert three.chapter_index.index_at(start) == 2  # stays with the original, not the copy
+
+
+def test_cut_and_pasted_chapter_brings_its_notes(three):
+    bridge = noted(three, "the bridge")
+    three.cut_chapter(1)
+    assert three.note_marks.is_lost(bridge.id)
+    three.paste_chapters(1)  # after Three
+    assert three.chapter_index.titles == ["One", "Three", "Two"]
+    assert passage_of(three, bridge) == "the bridge"
+
+
+def test_undoing_a_chapter_delete_brings_its_notes(three):
+    bridge = noted(three, "the bridge")
+    three.delete_chapter(1)
+    assert three.note_marks.is_lost(bridge.id)
+    three.document.undo()
+    assert passage_of(three, bridge) == "the bridge"
+
+
+def test_cut_and_paste_text_carries_the_note_but_copy_doesnt(three):
+    river = noted(three, "river")
+    three.select_range(*passage(three, "the river alone"))
+    three.editor.cut()
+    assert three.note_marks.is_lost(river.id)
+    cursor = three.editor.textCursor()
+    cursor.setPosition(passage(three, "sleeps")[1])
+    three.editor.setTextCursor(cursor)
+    three.editor.paste()
+    assert passage_of(three, river) == "river"
+    assert three.chapter_index.index_at(three.note_marks.range(river.id)[0]) == 2
+    three.select_range(*passage(three, "the river"))
+    three.editor.copy()
+    three.select_range(1, 1)
+    three.editor.paste()
+    assert three.chapter_index.index_at(three.note_marks.range(river.id)[0]) == 2  # still the original
+
+
+def test_notes_list_filter_delete_key_and_story_check(three, monkeypatch):
+    river, bridge = noted(three, "the river"), noted(three, "the bridge")
+    river.title, bridge.title = "Water", "Waiting"
+    three.notes_panel.refresh()
+    three.notes_panel.filter_edit.setText("bridge")
+    assert [three.notes_panel.list.item(row).isHidden() for row in range(2)] == [True, False]
+    three.notes_panel.filter_edit.clear()
+    three.story_check.set_chapter(-1)
+    three.story_check.set_chapter(1)
+    assert three.story_check.notes_list.item(0).text() == "Waiting"
+    opened = []
+    three.story_check.note_requested.connect(opened.append)
+    three.story_check._item_activated(three.story_check.notes_list.item(0))
+    assert opened == [bridge.id] and three.notes_panel.note is bridge
+    answers = iter([QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes])
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: next(answers))
+    QTest.keyClick(three.notes_panel.list, Qt.Key.Key_Delete)
+    assert bridge in three.notes_panel.story.notes
+    QTest.keyClick(three.notes_panel.list, Qt.Key.Key_Delete)
+    assert three.notes_panel.story.notes == [river]

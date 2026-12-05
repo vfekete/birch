@@ -10,11 +10,26 @@ from __future__ import annotations
 from PySide6.QtCore import QObject, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QTextCursor, QTextDocument
 
+from dataclasses import dataclass
+
 from birch.model.entities import Note
+from birch.ui.editor.chapters import find_chapters
 
 LIGHT_MARK = QColor(255, 205, 0, 70)
 DARK_MARK = QColor(255, 190, 40, 55)
 SELECTED_ALPHA = 150
+
+
+@dataclass(frozen=True)
+class KeptNote:
+    """A note's place relative to its chapter, so it can find the chapter again after it moved."""
+
+    note_id: str
+    chapter: int
+    chapter_text: str
+    start: int  # from the chapter's start
+    end: int
+    old_start: int
 
 
 class NoteMarks(QObject):
@@ -25,9 +40,11 @@ class NoteMarks(QObject):
         self.document = document
         self.cursors: dict[str, QTextCursor] = {}
         self.selected: str | None = None
+        self.parked: dict[str, list[tuple[str, int, int]]] = {}  # removed text -> its notes (id, start, end)
 
     def set_notes(self, notes: list[Note]) -> None:
         self.cursors = {}
+        self.parked = {}
         for note in notes:
             self.add(note.id, note.start, note.end, quiet=True)
         self.selected = None
@@ -64,6 +81,85 @@ class NoteMarks(QObject):
         holding = [(end - start, note_id) for note_id, (start, end) in
                    ((note_id, self.range(note_id)) for note_id in self.cursors) if start <= position <= end and end > start]
         return min(holding)[1] if holding else None
+
+    # --- notes follow their text through cut, paste and chapter operations ------------------------
+
+    def is_lost(self, note_id: str) -> bool:
+        """Its whole passage was removed (cut, deleted)."""
+        found = self.range(note_id)
+        return found is not None and found[0] >= found[1]
+
+    def park(self, start: int, end: int, text: str) -> None:
+        """Text start..end is copied or cut: remember the notes inside it, to bring them back on paste."""
+        inside = [(note_id, found[0] - start, found[1] - start) for note_id, found in
+                  ((note_id, self.range(note_id)) for note_id in self.cursors)
+                  if start <= found[0] < found[1] <= end]
+        if inside:
+            self.parked = {text: inside}
+
+    def attach_parked(self, start: int, end: int) -> None:
+        """Text was pasted at start..end: notes whose passage was cut get it back if it's the same text."""
+        text = self.plain_text()[start:end]
+        self._attach(text, start)
+
+    def _attach(self, text: str, start: int) -> bool:
+        entries = self.parked.get(text)
+        if not entries:
+            return False
+        moved = False
+        for note_id, note_start, note_end in entries:
+            if note_id in self.cursors and self.is_lost(note_id):
+                self.add(note_id, start + note_start, start + note_end, quiet=True)
+                moved = True
+        if moved:
+            self.changed.emit()
+        return moved
+
+    def plain_text(self) -> str:
+        return self.document.toPlainText()  # positions match: a paragraph break is one character
+
+    def keep(self) -> list[KeptNote]:
+        """Before chapters are rewritten (moved, duplicated, deleted, pasted)."""
+        text = self.plain_text()
+        chapters = find_chapters(self.document)
+        kept = []
+        for note_id in self.cursors:
+            start, end = self.range(note_id)
+            index = next((number for number, chapter in enumerate(chapters)
+                          if chapter.start <= start <= chapter.end), None)
+            if index is None or end <= start:
+                continue  # before the first chapter (never rewritten), or already lost
+            chapter = chapters[index]
+            kept.append(KeptNote(note_id, index, text[chapter.start:chapter.end], start - chapter.start,
+                                 end - chapter.start, start))
+        return kept
+
+    def restore(self, kept: list[KeptNote]) -> None:
+        """After chapters were rewritten: each note goes back into its chapter, wherever that is now.
+        Notes of a chapter that's gone are parked, so pasting the chapter brings them back."""
+        text = self.plain_text()
+        chapters = find_chapters(self.document)
+        texts = [text[chapter.start:chapter.end] for chapter in chapters]
+        targets: dict[int, int | None] = {}
+        for item in kept:
+            if item.chapter not in targets:
+                matches = [index for index, chapter_text in enumerate(texts) if chapter_text == item.chapter_text]
+                targets[item.chapter] = min(matches, key=lambda index: abs(index - item.chapter), default=None)
+            target = targets[item.chapter]
+            if target is not None:
+                chapter = chapters[target]
+                self.add(item.note_id, chapter.start + item.start, chapter.start + item.end, quiet=True)
+            else:
+                place = min(item.old_start, max(0, self.document.characterCount() - 1))
+                self.add(item.note_id, place, place, quiet=True)
+                self.parked.setdefault(item.chapter_text, []).append((item.note_id, item.start, item.end))
+        self.changed.emit()
+
+    def attach_parked_chapters(self) -> None:
+        """After chapters were pasted: lost notes whose chapter came back get their passage again."""
+        text = self.plain_text()
+        for chapter in find_chapters(self.document):
+            self._attach(text[chapter.start:chapter.end], chapter.start)
 
     def select(self, note_id: str | None) -> None:
         if note_id != self.selected:

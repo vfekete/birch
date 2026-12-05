@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QSplitter,
@@ -84,6 +85,16 @@ class LinkChecklist(QListWidget):
                 self.item(row).setCheckState(Qt.CheckState.Checked if ticked else Qt.CheckState.Unchecked)
 
 
+class NoteList(QListWidget):
+    delete_pressed = Signal()
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key.Key_Delete:
+            self.delete_pressed.emit()
+        else:
+            super().keyPressEvent(event)
+
+
 class NotesPanel(QWidget):
     changed = Signal()  # a note was added, edited or deleted
     jump_requested = Signal(int, int)  # select this passage in the manuscript
@@ -99,7 +110,12 @@ class NotesPanel(QWidget):
         self.read_only = False
         self._filling = False
 
-        self.list = QListWidget()
+        self.filter_edit = QLineEdit()
+        self.filter_edit.setPlaceholderText("Filter notes…")
+        self.filter_edit.setClearButtonEnabled(True)
+        self.filter_edit.textChanged.connect(self.apply_filter)
+        self.list = NoteList()
+        self.list.delete_pressed.connect(self.delete_current)
         self.list.setWordWrap(True)
         self.list.setAlternatingRowColors(True)
         self.list.currentItemChanged.connect(self._current_changed)
@@ -148,6 +164,7 @@ class NotesPanel(QWidget):
         top = QWidget()
         top_layout = QVBoxLayout(top)
         top_layout.setContentsMargins(0, 0, 0, 0)
+        top_layout.addWidget(self.filter_edit)
         top_layout.addWidget(self.empty_label)
         top_layout.addWidget(self.list, 1)
         splitter = QSplitter(Qt.Orientation.Vertical)
@@ -178,22 +195,56 @@ class NotesPanel(QWidget):
         self.list.blockSignals(True)
         self.list.clear()
         for note in self.ordered_notes():
-            item = QListWidgetItem(self._item_text(note))
+            item = QListWidgetItem()
             item.setData(ID_ROLE, note.id)
+            self._fill_item(item, note)
             self.list.addItem(item)
         self.list.blockSignals(False)
+        self.apply_filter()
         self.empty_label.setVisible(not self.story.notes)
         self.list.setVisible(bool(self.story.notes))
         row = next((row for row in range(self.list.count()) if self.list.item(row).data(ID_ROLE) == select_id), -1)
         self.list.setCurrentRow(row)
         self._current_changed(self.list.currentItem())
 
+    def link_names(self, note: Note) -> list[str]:
+        names = []
+        for _heading, _list_name, attribute, title_field in LINK_KINDS:
+            for entity_id in getattr(note, attribute):
+                _key, entity = self.story.find(entity_id)
+                if entity is not None:
+                    names.append(getattr(entity, title_field).strip() or "Unnamed")
+        return names
+
+    def _fill_item(self, item: QListWidgetItem, note: Note) -> None:
+        item.setText(self._item_text(note))
+        links = self.link_names(note)
+        tip = note.text.strip() or "No text yet."
+        if links:
+            tip += "\n\nAbout: " + ", ".join(links)
+        if self.marks.is_lost(note.id):
+            tip += "\n\nIts passage was removed; the note stays at that place."
+        item.setToolTip(tip)
+
+    def search_text(self, note: Note) -> str:
+        found = self.marks.range(note.id) or (note.start, note.end)
+        return " ".join((note.title, note.text, self.passage_text(*found), *self.link_names(note))).casefold()
+
+    def apply_filter(self) -> None:
+        needle = self.filter_edit.text().casefold().strip()
+        for row in range(self.list.count()):
+            item = self.list.item(row)
+            note = self.story.note(item.data(ID_ROLE))
+            item.setHidden(bool(needle) and (note is None or needle not in self.search_text(note)))
+
     def _item_text(self, note: Note) -> str:
         found = self.marks.range(note.id) or (note.start, note.end)
         excerpt = " ".join(self.passage_text(*found).split())
         if len(excerpt) > EXCERPT_LENGTH:
             excerpt = excerpt[:EXCERPT_LENGTH - 1] + "…"
-        check = "  ✓ checked" if note.check else ""
+        check = "  ✓ in the Story check" if note.check else ""
+        if self.marks.is_lost(note.id):
+            check += "  · passage removed"
         return f"{note.title or 'Untitled note'}{check}\n{self.chapter_title_at(found[0])} · “{excerpt}”"
 
     def add_note(self, start: int, end: int) -> Note:
@@ -213,6 +264,11 @@ class NotesPanel(QWidget):
 
     def delete_current(self) -> None:
         if self.note is None or self.read_only:
+            return
+        if (self.note.title.strip() or self.note.text.strip()) and QMessageBox.question(
+                self, "Delete note", f"Delete the note “{self.note.title or 'Untitled note'}”? The text stays.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
             return
         self.story.notes = [item for item in self.story.notes if item is not self.note]
         self.marks.remove(self.note.id)
@@ -263,5 +319,5 @@ class NotesPanel(QWidget):
         self.links.store_into(self.note)
         item = self.list.currentItem()
         if item is not None:
-            item.setText(self._item_text(self.note))
+            self._fill_item(item, self.note)
         self.changed.emit()

@@ -11,9 +11,17 @@ Follows [semantic versioning](https://semver.org).
     characters, places, events and inspirations, Go to passage and Delete.
   - Putting the cursor in a noted passage shows its note; right-click it →
     Open note.
-  - Notes stay on their words while you write before or inside them. They
-    are saved with the story (not inside the manuscript text, so exports
-    don't change).
+  - Notes stay on their words while you write before or inside them, and
+    move with their chapter when chapters are moved, duplicated (the note
+    stays with the original), cut and pasted, or deleted and brought back
+    with Undo. Cut and paste of text carries its notes along; copy and paste
+    doesn't move them. They are saved with the story (not inside the
+    manuscript text, so exports don't change).
+  - The Notes tab has a filter (title, text, passage, linked names), the
+    Delete key (asks first when the note has a title or text), and a
+    tooltip with the note's text and links; a note whose passage was
+    removed says so.
+  - Story check → Chapter: the notes in this chapter; double-click opens one.
   - “Check in the Story check”: a ticked note with two or more characters
     warns when they haven't met by that chapter's story time (“Anna and Ben
     should know each other by now…”); a ticked note without characters is

@@ -30,6 +30,7 @@ from birch.ui.tasks import Task
 REFRESH_DELAY_MS = 2000  # after the last edit, while the panel is open
 ID_ROLE = Qt.ItemDataRole.UserRole
 POSITION_ROLE = Qt.ItemDataRole.UserRole + 1
+NOTE_ROLE = Qt.ItemDataRole.UserRole + 2
 THIS_CHAPTER, KNOWS, MEETINGS, WARNINGS = range(4)
 RULES = consistency.__doc__.split("Rules (also shown in the Story check panel):", 1)[1].strip()
 
@@ -60,6 +61,7 @@ def double_clicked_list() -> QListWidget:
 
 class StoryCheckPanel(QWidget):
     open_requested = Signal(str)  # an entity id
+    note_requested = Signal(str)  # a note id
     jump_requested = Signal(int)  # a manuscript position
     closed = Signal()
 
@@ -102,6 +104,8 @@ class StoryCheckPanel(QWidget):
         self.chapter_label.setWordWrap(True)
         self.mentions_list = double_clicked_list()
         self.mentions_list.setToolTip("Double-click to open the card")
+        self.notes_list = double_clicked_list()
+        self.notes_list.setToolTip("Notes on passages of this chapter; double-click to open")
         self.told_list = double_clicked_list()
         self.told_list.setToolTip("Events linked to this chapter; double-click to open")
         chapter_page = QWidget()
@@ -109,6 +113,8 @@ class StoryCheckPanel(QWidget):
         chapter_layout.addWidget(self.chapter_label)
         chapter_layout.addWidget(QLabel("Mentioned here"))
         chapter_layout.addWidget(self.mentions_list, 2)
+        chapter_layout.addWidget(QLabel("Notes here"))
+        chapter_layout.addWidget(self.notes_list, 1)
         chapter_layout.addWidget(QLabel("Events this chapter tells"))
         chapter_layout.addWidget(self.told_list, 1)
 
@@ -149,7 +155,7 @@ class StoryCheckPanel(QWidget):
         self.tabs.addTab(knows_page, "Knows")
         self.tabs.addTab(meetings_page, "Meetings")
         self.tabs.addTab(warnings_page, "Warnings")
-        for widget in (self.mentions_list, self.told_list, self.knows_list, self.warnings_list):
+        for widget in (self.mentions_list, self.notes_list, self.told_list, self.knows_list, self.warnings_list):
             widget.itemDoubleClicked.connect(self._item_activated)
 
         layout = QVBoxLayout(self)
@@ -235,6 +241,7 @@ class StoryCheckPanel(QWidget):
     def show_chapter(self) -> None:
         titles = self.chapter_titles()
         self.mentions_list.clear()
+        self.notes_list.clear()
         self.told_list.clear()
         if not 0 <= self.chapter < len(titles):
             self.chapter_label.setText("Put the cursor in a chapter.")
@@ -253,6 +260,15 @@ class StoryCheckPanel(QWidget):
             self.mentions_list.addItem(item)
         if not self.mentions_list.count():
             self.mentions_list.addItem(self._quiet_item("No character or place names found."))
+        places = self.note_places()
+        for note in sorted(self.story.notes, key=lambda item: places.get(item.id, (0, item.start))[1]):
+            if places.get(note.id, (-2, 0))[0] == self.chapter:
+                item = QListWidgetItem(f"{note.title or 'Untitled note'}{'  ✓' if note.check else ''}")
+                item.setData(NOTE_ROLE, note.id)
+                item.setToolTip(note.text)
+                self.notes_list.addItem(item)
+        if not self.notes_list.count():
+            self.notes_list.addItem(self._quiet_item("None (select text → Add note)."))
         times = consistency.event_times(self.timeline)
         for event in self.story.events:
             if titles[self.chapter] in event.chapters:
@@ -323,6 +339,9 @@ class StoryCheckPanel(QWidget):
         return item
 
     def _item_activated(self, item: QListWidgetItem) -> None:
+        if item.data(NOTE_ROLE):
+            self.note_requested.emit(item.data(NOTE_ROLE))
+            return
         position = item.data(POSITION_ROLE)
         if position is not None:
             self.jump_requested.emit(position)
