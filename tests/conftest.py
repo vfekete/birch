@@ -8,6 +8,14 @@ from PySide6.QtCore import QSettings
 from birch.settings import Settings
 
 
+@pytest.fixture(scope="session", autouse=True)
+def bundled_fonts(qapp):
+    """The book font, as the app registers it at startup."""
+    from birch.fonts import load_bundled_fonts
+
+    return load_bundled_fonts()
+
+
 @pytest.fixture
 def settings(tmp_path):
     store = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)

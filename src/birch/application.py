@@ -11,6 +11,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 from birch import APP_NAME, __version__
+from birch.fonts import load_bundled_fonts
 from birch.qt_messages import install_message_filter
 from birch.resources import ICON_PATH
 from birch.settings import Settings
@@ -28,6 +29,7 @@ def create_application(argv: list[str]) -> QApplication:
     application.setDesktopFileName("birch")
     if ICON_PATH.is_file():
         application.setWindowIcon(QIcon(str(ICON_PATH)))
+    load_bundled_fonts()
     return application
 
 

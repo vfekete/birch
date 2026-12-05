@@ -8,13 +8,14 @@ from pathlib import Path
 import docx
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml.ns import qn
-from docx.shared import Pt, RGBColor
+from docx.shared import Mm, Pt, RGBColor
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont, QTextBlock, QTextDocument, QTextFormat, QTextListFormat
 
 from birch import APP_NAME, __version__
 from birch.export.prepare import HEADING_SCALE, blocks
 from birch.export.writers import ExportError
+from birch.ui.editor.pages import PageFormat, page_format
 
 PROGRESS_EVERY = 500  # blocks
 MAX_HEADING_LEVEL = 9  # Word's built-in "Heading 1" … "Heading 9"
@@ -33,8 +34,9 @@ NUMBERED_LIST_STYLES = {
 
 
 def write_docx(document: QTextDocument, path: Path, title: str, font: QFont,
-               progress: Callable[[int, int], None] | None = None) -> None:
+               progress: Callable[[int, int], None] | None = None, paper: PageFormat | None = None) -> None:
     output = docx.Document()
+    _set_up_page(output, paper or page_format())
     _set_up_styles(output, font)
     output.core_properties.title = title
     output.core_properties.author = ""
@@ -52,6 +54,13 @@ def write_docx(document: QTextDocument, path: Path, title: str, font: QFont,
         output.save(str(path))
     except OSError as error:
         raise ExportError(f"Cannot write {path}: {error.strerror or error}") from error
+
+
+def _set_up_page(output, paper: PageFormat) -> None:
+    for section in output.sections:
+        section.page_width, section.page_height = Mm(paper.width_mm), Mm(paper.height_mm)
+        section.left_margin = section.right_margin = Mm(paper.margin_mm)
+        section.top_margin = section.bottom_margin = Mm(paper.margin_mm)
 
 
 def _set_up_styles(output, font: QFont) -> None:

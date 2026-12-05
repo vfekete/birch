@@ -6,6 +6,8 @@ The copy differs from what the editor shows in these ways:
 - headings have explicit point sizes instead of Qt's relative size adjustment,
   which the ODF writer ignores (docs/comments-details.md [8]),
 - scene breaks get some space above and below,
+- paragraphs without an alignment of their own are explicitly justified (the editor
+  justifies them through the document's default, which the ODF and DOCX writers don't see),
 - the editor's zoom and page view are gone: the base font is the one from Settings.
 """
 
@@ -35,6 +37,7 @@ def export_document(source: QTextDocument, font: QFont) -> QTextDocument:
     document.setDefaultFont(font)
     _resolve_heading_sizes(document, font)
     _space_scene_breaks(document)
+    _justify_body_text(document)
     _break_pages_before_chapters(document)
     first = document.begin()
     if first.blockFormat().topMargin():
@@ -70,6 +73,18 @@ def _resolve_heading_sizes(document: QTextDocument, font: QFont) -> None:
         block_format = block.blockFormat()
         block_format.setBottomMargin(HEADING_MARGIN_BOTTOM)
         QTextCursor(block).setBlockFormat(block_format)
+
+
+def _justify_body_text(document: QTextDocument) -> None:
+    option = document.defaultTextOption()
+    option.setAlignment(Qt.AlignmentFlag.AlignJustify)
+    document.setDefaultTextOption(option)
+    for block in blocks(document):
+        if not block.blockFormat().hasProperty(QTextFormat.Property.BlockAlignment):
+            block_format = block.blockFormat()
+            heading = block_format.headingLevel() > 0  # headings aren't stretched
+            block_format.setAlignment(Qt.AlignmentFlag.AlignLeft if heading else Qt.AlignmentFlag.AlignJustify)
+            QTextCursor(block).setBlockFormat(block_format)
 
 
 def _space_scene_breaks(document: QTextDocument) -> None:

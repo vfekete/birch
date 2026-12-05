@@ -8,7 +8,9 @@ characters, places, events, inspirations and timelines, all in one file.
 - **Chapters**: the manuscript with a chapter list, search and replace, a
   minimap, page view (each chapter on a new page), spellcheck in several
   languages, translation of a selection, and export to PDF, ODT, DOCX and
-  Markdown.
+  Markdown. Text is set like a printed book: justified paragraphs in
+  EB Garamond, on a page size of your choice (Format → Page size: A5 by
+  default, other European and US book and paper sizes).
 - **Characters**: cards with a form, relationships, and a relationships
   graph.
 - **Places, Events, Inspirations**: boards of cards; inspirations can be
@@ -33,6 +35,10 @@ To look around with a real book: `./run.sh tests/mock-data/dracula.birch`
 - Preview the splash only: `./run-splash.sh` (click to close)
 - Build a single-file binary: `./build.sh` → `dist/birch-X.Y.Z`
 - Tests: `uv run pytest`
+
+The book font, EB Garamond, ships in `assets/fonts/` (SIL Open Font
+License, see `assets/fonts/EBGaramond/OFL.txt`); Birch loads it for itself
+at startup and never installs it.
 
 See [docs/BUILD.md](docs/BUILD.md) for details, [docs/file-format.md](docs/file-format.md) for the story file format, and [ai/plan.md](ai/plan.md)
 for the roadmap.

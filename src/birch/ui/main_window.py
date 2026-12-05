@@ -32,6 +32,7 @@ from birch.ui.boards.inspirations_board import InspirationsBoard
 from birch.ui.boards.places_board import PlacesBoard
 from birch.ui.timeline_view import TimelineView
 from birch.ui.editor.chapters_view import ChaptersView
+from birch.ui.editor.pages import PAGE_FORMAT_SETTING, PAGE_FORMATS, page_format
 from birch.storage.birch_file import FILE_EXTENSION, BirchFileError
 from birch.settings import THEME_DARK, THEME_LIGHT, THEME_SYSTEM, Settings
 from birch.ui.settings_dialog import SettingsDialog
@@ -252,6 +253,8 @@ class MainWindow(QMainWindow):
         for key in ("bold", "italic", "underline", None, "style_0", "style_1", "style_2", "style_3",
                     None, "new_chapter", "scene_break"):
             format_menu.addSeparator() if key is None else format_menu.addAction(actions[key])
+        format_menu.addSeparator()
+        self._create_page_format_menu(format_menu.addMenu("&Page size"))
 
         view_menu = self.menuBar().addMenu("&View")
         for key in ("zoom_in", "zoom_out", "zoom_reset", None, "page_view", "story_check"):
@@ -288,6 +291,33 @@ class MainWindow(QMainWindow):
         about_action = QAction(f"&About {APP_NAME}", self)
         about_action.triggered.connect(self.show_about)
         help_menu.addAction(about_action)
+
+    def _create_page_format_menu(self, menu) -> None:
+        """Paper or book size of the story: page view, PDF, ODT and DOCX use it."""
+        self.page_format_menu = menu
+        self.page_format_actions: dict[str, QAction] = {}
+        group = QActionGroup(self)
+        region = None
+        for paper in PAGE_FORMATS:
+            if paper.region != region:
+                region = paper.region
+                menu.addSection(region)
+            action = QAction(paper.label, self, checkable=True)
+            action.triggered.connect(lambda _checked=False, key=paper.key: self.choose_page_format(key))
+            group.addAction(action)
+            menu.addAction(action)
+            self.page_format_actions[paper.key] = action
+        self.page_format_actions[page_format().key].setChecked(True)
+
+    def choose_page_format(self, key: str) -> None:
+        story = self.document.story
+        if self.document.read_only or page_format(story.document_settings.get(PAGE_FORMAT_SETTING)).key == key:
+            return
+        story.document_settings[PAGE_FORMAT_SETTING] = key
+        self.page_format_actions[key].setChecked(True)
+        self.chapters_view.set_page_format(key)
+        self.document.set_modified(True)
+        self.statusBar().showMessage(f"Page size: {page_format(key).label}", 4000)
 
     def _add_action(self, menu, text: str, shortcut, slot) -> QAction:
         action = QAction(text, self)
@@ -328,10 +358,12 @@ class MainWindow(QMainWindow):
         self.chapters_view.story_check.set_story(story)
         zoom = story.document_settings.get(ZOOM_SETTING, 100)
         position = story.document_settings.get(CURSOR_SETTING, 0)
+        paper = page_format(story.document_settings.get(PAGE_FORMAT_SETTING))
+        self.page_format_actions[paper.key].setChecked(True)
         self.chapters_view.load_manuscript(
             story.manuscript_html, zoom if isinstance(zoom, int) else 100,
             position if isinstance(position, int) else 0,
-            on_finished=self._story_loaded, on_cancelled=self._story_load_cancelled)
+            on_finished=self._story_loaded, on_cancelled=self._story_load_cancelled, page_format_key=paper.key)
 
     def _story_loaded(self) -> None:
         self.chapters_view.notes_panel.set_story(self.document.story)  # positions need the loaded text
@@ -384,6 +416,7 @@ class MainWindow(QMainWindow):
         read_only = self.document.read_only
         self.read_only_action.setChecked(read_only)
         self.save_action.setEnabled(not read_only)
+        self.page_format_menu.setEnabled(not read_only)
         self.read_only_label.setVisible(read_only)
         self.chapters_view.set_read_only(read_only)
         self.characters_view.set_read_only(read_only)
@@ -503,7 +536,8 @@ class MainWindow(QMainWindow):
         self.export_job = ExportProcess(
             self.manuscript_editor.toHtml(), key, target, font.family(), font.pointSizeF(),
             self.story_title(),
-            self.manuscript_editor.document().defaultStyleSheet(), self)
+            self.manuscript_editor.document().defaultStyleSheet(), self,
+            page_format=page_format(self.document.story.document_settings.get(PAGE_FORMAT_SETTING)).key)
         self.export_job.finished.connect(self._export_finished)
         self.export_job.failed.connect(lambda message: QMessageBox.critical(self, "Cannot export", message))
         self.export_job.cancelled.connect(lambda: self.statusBar().showMessage("Export cancelled", 4000))

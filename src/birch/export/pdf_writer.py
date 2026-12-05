@@ -32,7 +32,7 @@ from birch import APP_NAME, __version__
 from birch.export.prepare import blocks
 from birch.export.writers import ExportError, check_writable
 from birch.ui.editor.chapters import is_chapter_heading
-from birch.ui.editor.pages import PAGE_MARGIN_MM, page_size
+from birch.ui.editor.pages import MM_PER_INCH, PageFormat, page_format
 
 PART_CHARACTERS_AT_12PT = 600_000  # about 250 pages: far below the layout limit even for short lines
 
@@ -57,6 +57,7 @@ def part_document(document: QTextDocument, start: int, end: int) -> QTextDocumen
     part = QTextDocument()
     part.setDefaultFont(document.defaultFont())
     part.setDefaultStyleSheet(document.defaultStyleSheet())
+    part.setDefaultTextOption(document.defaultTextOption())
     part.setDocumentMargin(0)
     target = QTextCursor(part)
     first = document.findBlock(start)
@@ -70,19 +71,21 @@ def part_document(document: QTextDocument, start: int, end: int) -> QTextDocumen
     return part
 
 
-def write_pdf(document: QTextDocument, path: Path, title: str, progress: Progress | None = None) -> None:
+def write_pdf(document: QTextDocument, path: Path, title: str, progress: Progress | None = None,
+              paper: PageFormat | None = None) -> None:
+    paper = paper or page_format()
     check_writable(path)
     writer = QPdfWriter(str(path))
     writer.setTitle(title)
     writer.setCreator(f"{APP_NAME} {__version__}")
-    writer.setPageSize(page_size())
-    margin = PAGE_MARGIN_MM
+    writer.setPageSize(paper.page_size())
+    margin = paper.margin_mm
     writer.setPageMargins(QMarginsF(margin, margin, margin, margin), QPageLayout.Unit.Millimeter)
     painter = QPainter()
     if not painter.begin(writer):
         raise ExportError(f"Cannot write {path}")
     try:
-        _print_parts(document, writer, painter, progress)
+        _print_parts(document, writer, painter, progress, margin)
     finally:
         painter.end()
     del writer  # the file is finished when the writer goes away
@@ -90,10 +93,11 @@ def write_pdf(document: QTextDocument, path: Path, title: str, progress: Progres
         raise ExportError(f"Cannot write {path}")
 
 
-def _print_parts(document: QTextDocument, writer: QPdfWriter, painter: QPainter, progress: Progress | None) -> None:
+def _print_parts(document: QTextDocument, writer: QPdfWriter, painter: QPainter, progress: Progress | None,
+                 margin_mm: float) -> None:
     body = QRectF(writer.pageLayout().paintRectPixels(writer.resolution()))
     body.moveTo(0, 0)  # the painter starts at the top-left corner of the area inside the margins
-    margin_pixels = PAGE_MARGIN_MM / 25.4 * writer.resolution()
+    margin_pixels = margin_mm / MM_PER_INCH * writer.resolution()
     font_size = max(document.defaultFont().pointSizeF(), 1.0)
     limit = int(PART_CHARACTERS_AT_12PT * (12 / font_size) ** 2)
     starts = part_starts(document, limit)

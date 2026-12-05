@@ -16,25 +16,78 @@ import bisect
 import time
 from dataclasses import dataclass
 
-from PySide6.QtCore import QLocale, QObject, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QPointF, QRectF, QSizeF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPageSize, QPainter, QPalette, QPen, QTextBlock, QTextDocument
 
 from birch.ui.editor.chapters import CHAPTER_HEADING_LEVEL
 from birch.ui.editor.ornaments import DELIMITER_TEXT, LINE
 
-PAGE_MARGIN_MM = 25.0
 MM_PER_INCH = 25.4
 PRINT_LAYOUT_DPI = 300  # line breaks then match the PDF; screen metrics give about 7 % wider text
 QT_LAYOUT_LIMIT = 8_388_608  # Qt can't place text lower than 2**23 px in one document
-CHARACTERS_PER_PAGE_AT_12PT = 1500  # a low guess, so the estimate errs on the safe side
+CHARACTERS_PER_PAGE_AT_12PT = 1500  # on A4; a low guess, so the estimate errs on the safe side
+A4_TEXT_AREA_MM2 = 160 * 247
 BACKGROUND_SLICE_S = 0.008  # page breaks computed per event-loop turn in the background
 
 
-def page_size() -> QPageSize:
-    """A4, or Letter where the locale measures in inches (US)."""
-    if QLocale().measurementSystem() == QLocale.MeasurementSystem.ImperialUSSystem:
-        return QPageSize(QPageSize.PageSizeId.Letter)
-    return QPageSize(QPageSize.PageSizeId.A4)
+REGION_EU = "Europe (ISO and British book sizes)"
+REGION_US = "US (inches)"
+
+
+@dataclass(frozen=True)
+class PageFormat:
+    """A paper or book size with the margin that suits it (the same on all four sides)."""
+
+    key: str
+    name: str
+    region: str
+    width_mm: float
+    height_mm: float
+    margin_mm: float
+    page_size_id: QPageSize.PageSizeId | None = None  # a standard Qt size, when there is one
+
+    @property
+    def label(self) -> str:
+        if self.region == REGION_US:
+            dimensions = f"{round(self.width_mm / MM_PER_INCH, 2):g} × {round(self.height_mm / MM_PER_INCH, 2):g} in"
+        else:
+            dimensions = f"{self.width_mm:g} × {self.height_mm:g} mm"
+        return f"{self.name} — {dimensions}"
+
+    def page_size(self) -> QPageSize:
+        if self.page_size_id is not None:
+            return QPageSize(self.page_size_id)
+        return QPageSize(QSizeF(self.width_mm, self.height_mm), QPageSize.Unit.Millimeter, self.name)
+
+
+def _inches(value: float) -> float:
+    return round(value * MM_PER_INCH, 2)
+
+
+# Books are mostly A5 or smaller in Europe and 6 × 9 in or smaller in the US; A4 and
+# Letter are for manuscripts sent to publishers. Smaller pages get smaller margins.
+PAGE_FORMATS = (
+    PageFormat("a4", "A4", REGION_EU, 210, 297, 25, QPageSize.PageSizeId.A4),
+    PageFormat("b5", "B5", REGION_EU, 176, 250, 20, QPageSize.PageSizeId.B5),
+    PageFormat("royal", "Royal", REGION_EU, 156, 234, 18),
+    PageFormat("a5", "A5", REGION_EU, 148, 210, 17, QPageSize.PageSizeId.A5),
+    PageFormat("demy", "Demy", REGION_EU, 138, 216, 17),
+    PageFormat("b_format", "B-format paperback", REGION_EU, 129, 198, 15),
+    PageFormat("a6", "A6 pocket", REGION_EU, 105, 148, 12, QPageSize.PageSizeId.A6),
+    PageFormat("letter", "Letter", REGION_US, _inches(8.5), _inches(11), _inches(1), QPageSize.PageSizeId.Letter),
+    PageFormat("us_trade", "Trade", REGION_US, _inches(6), _inches(9), _inches(0.75)),
+    PageFormat("digest", "Digest", REGION_US, _inches(5.5), _inches(8.5), _inches(0.7)),
+    PageFormat("us_novel", "Novel", REGION_US, _inches(5), _inches(8), _inches(0.6)),
+    PageFormat("mass_market", "Mass-market paperback", REGION_US, _inches(4.25), _inches(6.87), _inches(0.5)),
+)
+DEFAULT_PAGE_FORMAT = "a5"
+PAGE_FORMAT_SETTING = "page_format"  # key in the story's document settings
+
+
+def page_format(key: str | None = None) -> PageFormat:
+    """The format with this key; A5 for None or an unknown key."""
+    by_key = {candidate.key: candidate for candidate in PAGE_FORMATS}
+    return by_key.get(key) or by_key[DEFAULT_PAGE_FORMAT]
 
 
 @dataclass(frozen=True)
@@ -55,22 +108,24 @@ class PageGeometry:
         return self.height - 2 * self.margin
 
 
-def page_geometry(dpi: float, size: QPageSize | None = None) -> PageGeometry:
-    size = size or page_size()
-    millimetres = size.size(QPageSize.Unit.Millimeter)
+def page_geometry(dpi: float, paper: PageFormat | None = None) -> PageGeometry:
+    paper = paper or page_format()
     pixels_per_mm = dpi / MM_PER_INCH
     return PageGeometry(
-        width=round(millimetres.width() * pixels_per_mm),
-        height=round(millimetres.height() * pixels_per_mm),
-        margin=PAGE_MARGIN_MM * pixels_per_mm,
+        width=round(paper.width_mm * pixels_per_mm),
+        height=round(paper.height_mm * pixels_per_mm),
+        margin=paper.margin_mm * pixels_per_mm,
         dpi=dpi,
     )
 
 
-def layout_dpi_for(characters: int, font_size: float, screen_dpi: float, size: QPageSize | None = None) -> float:
+def layout_dpi_for(characters: int, font_size: float, screen_dpi: float, paper: PageFormat | None = None) -> float:
     """Print resolution when the whole manuscript fits under Qt's layout limit at it, else the screen's."""
-    text_height_inches = page_geometry(1.0, size).text_height
-    pages = characters / (CHARACTERS_PER_PAGE_AT_12PT * (12 / max(font_size, 1.0)) ** 2)
+    paper = paper or page_format()
+    text_height_inches = (paper.height_mm - 2 * paper.margin_mm) / MM_PER_INCH
+    text_area = (paper.width_mm - 2 * paper.margin_mm) * (paper.height_mm - 2 * paper.margin_mm)
+    per_page = CHARACTERS_PER_PAGE_AT_12PT * text_area / A4_TEXT_AREA_MM2
+    pages = characters / (per_page * (12 / max(font_size, 1.0)) ** 2)
     if (pages + 1) * text_height_inches * PRINT_LAYOUT_DPI < QT_LAYOUT_LIMIT * 0.9:
         return float(PRINT_LAYOUT_DPI)
     return float(screen_dpi)
