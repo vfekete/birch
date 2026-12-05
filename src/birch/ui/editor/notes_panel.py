@@ -31,13 +31,13 @@ from birch.ui.theme import selected_fill
 
 ID_ROLE = Qt.ItemDataRole.UserRole
 LINK_KINDS = (("Characters", "characters", "character_ids", "name"), ("Places", "places", "place_ids", "name"),
-              ("Technology", "technologies", "technology_ids", "name"),
+              ("Technology", "technologies", "technology_ids", "name"), ("Objects", "objects", "object_ids", "name"),
               ("Events", "events", "event_ids", "title"), ("Inspirations", "inspirations", "inspiration_ids", "title"))
 EXCERPT_LENGTH = 60
 
 
 class LinkChecklist(QListWidget):
-    """The story's characters, places, technology, events and inspirations under headings, with tick boxes."""
+    """The story's characters, places, technology, objects, events and inspirations under headings, with tick boxes."""
 
     changed = Signal()
 
