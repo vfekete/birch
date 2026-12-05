@@ -2,6 +2,30 @@
 
 Follows [semantic versioning](https://semver.org).
 
+## 0.10.0 — Story check
+- Story check panel beside the manuscript (toolbar “Story check”, View
+  menu, Ctrl+Shift+K). Rule-based: no AI, nothing leaves the computer;
+  the “?” button explains the rules.
+  - This chapter: the characters and places it names (how often) and the
+    events linked to it, with the chapter's story time. Double-click to
+    open a card.
+  - Knows: what a character has been part of up to this chapter's story
+    time.
+  - Meetings: when two characters first meet (the earliest event or
+    timeline box that has both), and which chapter tells it.
+  - Warnings: two characters named together in a chapter before the
+    timeline lets them meet; events linked to a chapter title that no
+    longer exists; events marked used that no chapter tells; arrows that
+    go back in time. Double-click to go to the paragraph or open the event.
+  - Checked again two seconds after you stop typing, when the boards
+    change, and with Check again; on 3.6 million words it takes about a
+    second, in small steps, so typing never waits.
+- Names are found as whole words: the full name, distinctive parts of it
+  (“Harker”; a part two characters share is skipped) and “Also called”
+  names, a new field for characters and places (“the Count”,
+  “Mrs. Harker”). The longest match wins.
+- Right-click a character's or place's name in the text: Open card.
+
 ## 0.9.0 — Timeline
 - Timeline section with two tabs: Timeline and Chapters.
 - Timeline: boxes placed in time (left to right) on lanes, with the time

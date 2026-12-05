@@ -16,6 +16,7 @@ You can open it with any ZIP tool to look inside or rescue content.
 Entities refer to each other by `id` (for example `Place.character_ids`,
 `Event.place_id`, `Relationship.from_id`/`to_id`). A relationship with
 `mutual: false` goes one way: `from_id` is the `kind` of `to_id` (e.g. parent).
+`Character.aliases` and `Place.aliases` are other names the text uses (for the Story check).
 `Event.chapters` holds the titles of the chapters that tell the event (chapters
 have no ids: they are headings in the manuscript).
 `Inspiration.promoted_to` is the id of the character, place or event made

@@ -10,7 +10,8 @@ Birch's parts:
 
 - 27 chapters (about 160,000 words) with the diaries, letters, telegrams
   and newspaper cuttings as headings inside them, scene breaks and italics.
-- 14 characters with relationships, 19 places.
+- 14 characters with relationships and “Also called” names (Mrs. Harker,
+  Godalming, Professor), 19 places.
 - Every dated entry (154) is an event: date, narrator, chapter, place, the
   characters it mentions, and the first sentences as notes.
 - Timeline “As dated”: days from 3 May 1893 (the book gives no year; 1893

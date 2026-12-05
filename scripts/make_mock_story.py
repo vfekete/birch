@@ -173,6 +173,9 @@ def build_story() -> Story:
                               birthplace_id=places[index % 6].id if index % 3 != 2 else None,
                               nature=paragraph(1, 2) if index % 4 != 3 else "", notes=paragraph(2, 6))
         characters.append(character)
+    characters[0].aliases = ["Annie", "Miss Lorem"]
+    characters[3].aliases = ["the Russian"]
+    places[0].aliases = ["the café"]
     characters.append(Character())  # an unnamed character
     story.characters = characters
     for index in (0, 1, 4, 7):

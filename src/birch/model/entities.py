@@ -16,6 +16,7 @@ class Character:
     nature: str = ""
     notes: str = ""
     picture: str = ""  # name of the image inside the .birch file, "" = none
+    aliases: list[str] = field(default_factory=list)  # other names the text uses (“the Count”)
     id: str = field(default_factory=new_id)
 
 
@@ -26,6 +27,7 @@ class Place:
     details: str = ""
     character_ids: list[str] = field(default_factory=list)
     picture: str = ""
+    aliases: list[str] = field(default_factory=list)
     id: str = field(default_factory=new_id)
 
 

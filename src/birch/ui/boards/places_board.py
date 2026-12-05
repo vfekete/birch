@@ -37,11 +37,15 @@ class PlaceForm(EntityForm):
         super().__init__("place", parent)
         self.add_picture()
         self.name_edit = self.line_edit("name", "Name, e.g. Café Slavia")
+        self.aliases_edit = self.tags_edit("aliases")
+        self.aliases_edit.setPlaceholderText("Other names the text uses, e.g. the café")
+        self.aliases_edit.setToolTip("Comma-separated. The Story check finds these in the manuscript too.")
         self.description_edit = self.text_edit("description", "What it is and what it feels like", height=90)
         self.details_edit = self.text_edit(
             "details", "The little details: smells, sounds, the chipped cup, who sits where…", minimum=140)
         self.characters_list = self.checklist("character_ids")
         self.fields.addRow("Name", self.name_edit)
+        self.fields.addRow("Also called", self.aliases_edit)
         self.fields.addRow("Description", self.description_edit)
         self.fields.addRow("Details", self.details_edit)
         self.fields.addRow("Characters", self.characters_list)
@@ -94,7 +98,7 @@ class PlacesBoard(EntityBoard):
         self.story.remove_place(place.id)
 
     def search_text(self, place: Place) -> str:
-        return " ".join((place.name, place.description, place.details))
+        return " ".join((place.name, *place.aliases, place.description, place.details))
 
     def delete_question(self, place: Place) -> str:
         born = sum(1 for item in self.story.characters if item.birthplace_id == place.id)

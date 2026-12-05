@@ -25,13 +25,13 @@ from PySide6.QtWidgets import (
 from birch.model.entities import Event
 from birch.model.story import Story
 from birch.model.timeline import UNITS, Timeline, TimelineNode
+from birch.services.consistency import VARIANT_SETTING
 from birch.ui.boards.entity_board import Card
 from birch.ui.boards.entity_form import EntityForm
 from birch.ui.graph.chapters_graph import ChaptersGraph
 from birch.ui.graph.time_axis import span_label, start_date
 from birch.ui.graph.timeline_graph import TimelineGraph
 
-VARIANT_SETTING = "timeline_variant"
 TIME_LIMIT = 1_000_000
 TIMELINE_TAB, CHAPTERS_TAB = range(2)
 

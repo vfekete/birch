@@ -318,12 +318,14 @@ def build_story(text: str) -> Story:
             entries[-1].text.append(paragraph)
 
     story = Story(title="Dracula (Bram Stoker, 1897)", manuscript_html=writer.html())
-    places = {site.name: Place(name=site.name, description=site.description) for site in SITES}
+    places = {site.name: Place(name=site.name, description=site.description, aliases=aliases(site.name, site.keys))
+              for site in SITES}
     story.places = list(places.values())
     characters = {}
     for item in CAST:
         characters[item.name] = Character(name=item.name, age=item.age, nature=item.nature, notes=item.notes,
-                                          birthplace_id=places[item.birthplace].id if item.birthplace else None)
+                                          birthplace_id=places[item.birthplace].id if item.birthplace else None,
+                                          aliases=aliases(item.name, item.keys))
     story.characters = list(characters.values())
     story.relationships = [Relationship(characters[a].id, characters[b].id, kind, mutual, notes=notes)
                            for a, b, kind, mutual, notes in RELATIONSHIPS]
@@ -344,6 +346,11 @@ def build_story(text: str) -> Story:
     story.document_settings["spelling_language"] = "en_GB"
     story.document_settings["source"] = f"Project Gutenberg eBook #345 ({SOURCE_URL}), public domain"
     return story
+
+
+def aliases(name: str, keys: tuple[str, ...]) -> list[str]:
+    """Search words that aren't already part of the name, as “Also called” (capitalised ones only)."""
+    return [key for key in keys if key[0].isupper() and key not in name.split() and key != name]
 
 
 def entry_event(entry: Entry, characters: dict[str, Character], places: dict[str, Place]) -> Event:

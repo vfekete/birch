@@ -35,7 +35,8 @@ class CharactersBoard(EntityBoard):
             positions.pop(character.id, None)
 
     def search_text(self, character: Character) -> str:
-        return " ".join((character.name, character.age, character.birth_date, character.nature, character.notes))
+        return " ".join((character.name, *character.aliases, character.age, character.birth_date, character.nature,
+                         character.notes))
 
     def delete_question(self, character: Character) -> str:
         count = len(self.story.relationships_of(character.id))

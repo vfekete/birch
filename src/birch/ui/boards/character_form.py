@@ -147,6 +147,9 @@ class CharacterForm(EntityForm):
         self.relationship_rows: list[RelationshipRow] = []
         self.add_picture()
         self.name_edit = self.line_edit("name", "Name")
+        self.aliases_edit = self.tags_edit("aliases")
+        self.aliases_edit.setPlaceholderText("Other names the text uses, e.g. the Count, Mrs. Harker")
+        self.aliases_edit.setToolTip("Comma-separated. The Story check finds these in the manuscript too.")
         self.age_edit = self.line_edit("age", "e.g. 34, or “late twenties”")
         self.birth_date_edit = self.line_edit("birth_date", "e.g. 12 May 1961, or “the winter of the flood”")
         self.birthplace_combo = self.place_combo("birthplace_id")
@@ -154,6 +157,7 @@ class CharacterForm(EntityForm):
         self.notes_edit = self.text_edit("notes", "Anything else: background, secrets, what they want…",
                                          minimum=140)
         self.fields.addRow("Name", self.name_edit)
+        self.fields.addRow("Also called", self.aliases_edit)
         self.fields.addRow("Age", self.age_edit)
         self.fields.addRow("Born", self.birth_date_edit)
         self.fields.addRow("Birthplace", self.birthplace_combo)

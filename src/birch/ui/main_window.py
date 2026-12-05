@@ -151,6 +151,7 @@ class MainWindow(QMainWindow):
                 "Start writing. Ctrl+Shift+Enter starts a new chapter."
             )
             self.chapters_view.message.connect(lambda text: self.statusBar().showMessage(text, 4000))
+            self.chapters_view.open_requested.connect(self.open_entity)
             return self.chapters_view
         board_types = {"characters": CharactersView, "places": PlacesBoard, "events": EventsBoard,
                        "inspirations": InspirationsBoard}
@@ -239,7 +240,7 @@ class MainWindow(QMainWindow):
             format_menu.addSeparator() if key is None else format_menu.addAction(actions[key])
 
         view_menu = self.menuBar().addMenu("&View")
-        for key in ("zoom_in", "zoom_out", "zoom_reset", None, "page_view"):
+        for key in ("zoom_in", "zoom_out", "zoom_reset", None, "page_view", "story_check"):
             view_menu.addSeparator() if key is None else view_menu.addAction(actions[key])
         self.chapters_view.page_view_toggled.connect(self._set_page_view)
         view_menu.addSeparator()
@@ -290,6 +291,7 @@ class MainWindow(QMainWindow):
     def _board_changed(self) -> None:
         # Loading a story into the boards emits nothing, so every signal here is a user's edit.
         self.document.set_modified(True)
+        self.chapters_view.story_check.mark_outdated()
 
     def _editor_modification_changed(self, modified: bool) -> None:
         if modified and not self._loading_story:
@@ -306,6 +308,7 @@ class MainWindow(QMainWindow):
         for board in self.boards.values():
             board.set_story(story)
         self.timeline_view.set_story(story)
+        self.chapters_view.story_check.set_story(story)
         zoom = story.document_settings.get(ZOOM_SETTING, 100)
         position = story.document_settings.get(CURSOR_SETTING, 0)
         self.chapters_view.load_manuscript(

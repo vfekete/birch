@@ -25,7 +25,9 @@ from birch.ui.editor.minimap import EditorSource, Minimap, PageViewSource
 from birch.ui.editor.ornaments import DEFAULT_DELIMITER_STYLE
 from birch.ui.editor.page_view import PageView
 from birch.ui.editor.pages import QT_LAYOUT_LIMIT, frame_inset, layout_device, layout_dpi_for, page_geometry
+from birch.services.consistency import mention_at
 from birch.ui.editor.search_panel import SearchPanel
+from birch.ui.editor.story_check import StoryCheckPanel
 from birch.ui.editor.spelling import Spelling
 from birch.ui.tasks import Steps, Task, run_with_waiter
 
@@ -57,6 +59,7 @@ class ChaptersView(QWidget):
     page_view_toggled = Signal(bool)  # the window stores it in Settings
     translate_requested = Signal()  # the window asks about privacy and shows the result
     message = Signal(str)
+    open_requested = Signal(str)  # a character, place or event to show on its board
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -98,9 +101,13 @@ class ChaptersView(QWidget):
         self.splitter = QSplitter()
         self.splitter.addWidget(left)
         self.splitter.addWidget(editor_area)
+        self.story_check = StoryCheckPanel(self.document, lambda: list(self.chapter_index.titles))
+        self.story_check.hide()
+        self.splitter.addWidget(self.story_check)
         self.splitter.setStretchFactor(0, 0)
         self.splitter.setStretchFactor(1, 1)
-        self.splitter.setSizes([220, 800])
+        self.splitter.setStretchFactor(2, 0)
+        self.splitter.setSizes([220, 800, 340])
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -152,6 +159,9 @@ class ChaptersView(QWidget):
         panel.new_chapter_requested.connect(self.new_chapter)
         self.search_panel.hit_activated.connect(self.select_range)
         self.search_panel.closed.connect(self.focus_text)
+        self.story_check.closed.connect(lambda: self.actions["story_check"].setChecked(False))
+        self.story_check.open_requested.connect(self.open_requested)
+        self.story_check.jump_requested.connect(lambda position: self.select_range(position, position))
         self.refresh_chapters()
 
     # --- actions ----------------------------------------------------------
@@ -199,6 +209,9 @@ class ChaptersView(QWidget):
         self._action("page_view", "&Page view", lambda checked: self.page_view_toggled.emit(checked),
                      "Ctrl+Shift+P", checkable=True,
                      tooltip="Show pages with margins (Ctrl+Shift+P); zoom out to see several side by side")
+        self._action("story_check", "Story &check", self.show_story_check, "Ctrl+Shift+K", checkable=True,
+                     tooltip="Who is mentioned where, who met whom when, who knows what, and warnings "
+                             "(Ctrl+Shift+K); rule-based and offline")
 
     def _create_toolbar(self) -> QToolBar:
         toolbar = QToolBar()
@@ -227,6 +240,8 @@ class ChaptersView(QWidget):
         toolbar.addAction(self.actions["zoom_reset"])
         toolbar.addAction(self.actions["zoom_in"])
         toolbar.addAction(self.actions["page_view"])
+        toolbar.addSeparator()
+        toolbar.addAction(self.actions["story_check"])
         self.editor.zoom_changed.connect(
             lambda percent: self.actions["zoom_reset"].setText(f"{percent} %"))
         self.actions["zoom_reset"].setText("100 %")
@@ -552,6 +567,7 @@ class ChaptersView(QWidget):
 
     def _update_current_chapter(self) -> None:
         current = self.chapter_index.index_at(self.editor.textCursor().position())
+        self.story_check.set_chapter(current)
         if current != self.chapter_panel.list.currentRow():
             self.chapter_panel.list.blockSignals(True)
             self.chapter_panel.list.setCurrentRow(current)
@@ -625,6 +641,13 @@ class ChaptersView(QWidget):
         selected = self.editor.textCursor().selectedText()
         self.search_panel.open_panel(selected if " " not in selected else "", focus_replace=replace)
 
+    def show_story_check(self, shown: bool) -> None:
+        self.story_check.setVisible(shown)
+        if shown:
+            self.story_check.set_chapter(self.chapter_index.index_at(self.editor.textCursor().position()))
+        else:
+            self.focus_text()
+
     def select_range(self, start: int, end: int) -> None:
         cursor = QTextCursor(self.document)
         cursor.setPosition(start)
@@ -669,6 +692,14 @@ class ChaptersView(QWidget):
                     waiting.setText("No suggestions")
 
             stop_suggestions = self.spelling.suggest(misspelling.word, add_suggestion, done)
+        block = self.document.findBlock(position)
+        entity_id = mention_at(block.text(), position - block.position(), self.story_check.story)
+        if entity_id is not None:
+            _key, entity = self.story_check.story.find(entity_id)
+            open_card = QAction(f"Open card: {entity.name or 'Unnamed'}", menu)
+            open_card.triggered.connect(lambda: self.open_requested.emit(entity_id))
+            menu.insertAction(first, open_card)
+            menu.insertSeparator(first)
         if self.editor.textCursor().hasSelection():
             menu.addSeparator()
             menu.addAction(self.actions["translate"])
