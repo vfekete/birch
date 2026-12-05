@@ -18,3 +18,4 @@ dist/
 src/deployment/
 src/pysidedeploy.spec
 src/*.bin
+*.birch.bak
