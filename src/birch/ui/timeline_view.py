@@ -1,0 +1,425 @@
+"""Timeline section: timeline variants with their boxes, and the chapters graph."""
+
+from __future__ import annotations
+
+from typing import Callable
+
+from PySide6.QtCore import QDate, Qt, Signal
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDateEdit,
+    QDoubleSpinBox,
+    QHBoxLayout,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
+    QSplitter,
+    QTabWidget,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from birch.model.entities import Event
+from birch.model.story import Story
+from birch.model.timeline import UNITS, Timeline, TimelineNode
+from birch.ui.boards.entity_board import Card
+from birch.ui.boards.entity_form import EntityForm
+from birch.ui.graph.chapters_graph import ChaptersGraph
+from birch.ui.graph.time_axis import span_label, start_date
+from birch.ui.graph.timeline_graph import TimelineGraph
+
+VARIANT_SETTING = "timeline_variant"
+TIME_LIMIT = 1_000_000
+TIMELINE_TAB, CHAPTERS_TAB = range(2)
+
+
+class NodeForm(EntityForm):
+    """The selected box: its title, time span, linked event, place and characters."""
+
+    span_changed = Signal(object, float, float)  # node, start, end
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__("box", parent)
+        self.nothing_label.setText("Select a box, or double-click the timeline to add one.")
+        self.timeline = Timeline()
+        self.title_edit = self.line_edit("title", "What happens (or leave empty to use the event's title)")
+        self.start_spin, self.end_spin = QDoubleSpinBox(), QDoubleSpinBox()
+        for spin in (self.start_spin, self.end_spin):
+            spin.setRange(-TIME_LIMIT, TIME_LIMIT)
+            spin.setDecimals(2)
+            spin.setKeyboardTracking(False)
+            spin.valueChanged.connect(self._span_edited)
+        self.start_spin.setToolTip("When it starts, in the timeline's units")
+        self.end_spin.setToolTip("When it ends (it covers the time up to here)")
+        self.span_label = QLabel()
+        self.span_label.setEnabled(False)
+        span_row = QHBoxLayout()
+        span_row.addWidget(QLabel("from"))
+        span_row.addWidget(self.start_spin, 1)
+        span_row.addWidget(QLabel("to"))
+        span_row.addWidget(self.end_spin, 1)
+
+        self.event_combo = QComboBox()
+        self.event_combo.setToolTip("The event on the Events board this box shows")
+        self.event_combo.activated.connect(self._event_chosen)
+        self.open_event_button = QToolButton()
+        self.open_event_button.setText("Open")
+        self.open_event_button.setToolTip("Open the event's card")
+        self.open_event_button.clicked.connect(
+            lambda: self.entity and self.entity.event_id and self.open_requested.emit(self.entity.event_id))
+        self.new_event_button = QToolButton()
+        self.new_event_button.setText("New event")
+        self.new_event_button.setToolTip("Make an event on the Events board from this box and link it")
+        self.new_event_button.clicked.connect(self.new_event)
+        event_row = QHBoxLayout()
+        event_row.addWidget(self.event_combo, 1)
+        event_row.addWidget(self.open_event_button)
+        event_row.addWidget(self.new_event_button)
+
+        self.place_combo_box = self.place_combo("place_id")
+        self.characters_list = self.checklist("character_ids")
+        self.notes_edit = self.text_edit("notes", "Notes for this variant of the timeline", minimum=120)
+        self.delete_button = QPushButton("Delete box")
+        self.fields.addRow("Title", self.title_edit)
+        self.fields.addRow("Time", span_row)
+        self.fields.addRow("", self.span_label)
+        self.fields.addRow("Event", event_row)
+        self.fields.addRow("Place", self.place_combo_box)
+        self.fields.addRow("Characters", self.characters_list)
+        self.fields.addRow("Notes", self.notes_edit)
+        self.content_layout.addWidget(self.delete_button, 0, Qt.AlignmentFlag.AlignLeft)
+        self.show_entity(None)
+
+    def card_for(self, node: TimelineNode) -> Card:
+        return Card(title=node.title, color_seed=node.id)
+
+    def fill_extra(self, node: TimelineNode | None) -> None:
+        if node is None:
+            return
+        for spin, value in ((self.start_spin, node.start), (self.end_spin, node.end)):
+            spin.blockSignals(True)
+            spin.setValue(value)
+            spin.blockSignals(False)
+        self.span_label.setText(span_label(self.timeline, node.start, node.end))
+        self.event_combo.clear()
+        self.event_combo.addItem("(none)", None)
+        for event in sorted(self.story.events, key=lambda item: item.title.casefold()):
+            self.event_combo.addItem(event.title.strip() or "Untitled", event.id)
+        self.event_combo.setCurrentIndex(max(self.event_combo.findData(node.event_id), 0))
+        event = self.story.event(node.event_id)
+        self.open_event_button.setEnabled(event is not None)
+        self.new_event_button.setEnabled(event is None)
+        self.title_edit.setPlaceholderText(event.title if event and event.title.strip()
+                                           else "What happens (or leave empty to use the event's title)")
+
+    def _span_edited(self) -> None:
+        if self._loading or self.entity is None:
+            return
+        start, end = self.start_spin.value(), self.end_spin.value()
+        if end <= start:
+            end = start + 1
+            self.end_spin.blockSignals(True)
+            self.end_spin.setValue(end)
+            self.end_spin.blockSignals(False)
+        self.span_label.setText(span_label(self.timeline, start, end))
+        self.span_changed.emit(self.entity, start, end)
+
+    def _event_chosen(self, index: int) -> None:
+        if self.entity is not None:
+            self.set_value("event_id", self.event_combo.itemData(index))
+            self.show_entity(self.entity)
+
+    def new_event(self) -> Event | None:
+        node: TimelineNode = self.entity
+        if node is None or self.story.event(node.event_id) is not None:
+            return None
+        event = Event(title=node.title, place_id=node.place_id, character_ids=list(node.character_ids),
+                      notes=node.notes)
+        self.story.events.append(event)
+        self.set_value("event_id", event.id)
+        self.show_entity(node)
+        return event
+
+    def focus_title(self) -> None:
+        self.title_edit.setFocus()
+        self.title_edit.selectAll()
+
+
+class TimelineView(QWidget):
+    """`changed` means the story's data was edited here."""
+
+    changed = Signal()
+    open_requested = Signal(str)
+    chapter_activated = Signal(int)
+    message = Signal(str)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.story = Story()
+        self.chapter_titles: Callable[[], list[str]] = lambda: []
+        self._filling = False
+
+        self.variant_combo = QComboBox()
+        self.variant_combo.setEditable(True)
+        self.variant_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.variant_combo.setToolTip("Timeline variant; type here to rename it")
+        self.variant_combo.setMinimumContentsLength(14)
+        self.variant_combo.activated.connect(self._variant_chosen)
+        self.variant_combo.lineEdit().editingFinished.connect(self._rename_variant)
+        self.duplicate_button = QPushButton("Duplicate")
+        self.duplicate_button.setToolTip("Copy this variant to try another order of events")
+        self.duplicate_button.clicked.connect(self.duplicate_variant)
+        self.new_variant_button = QPushButton("New")
+        self.new_variant_button.setToolTip("An empty variant")
+        self.new_variant_button.clicked.connect(self.new_variant)
+        self.delete_variant_button = QPushButton("Delete")
+        self.delete_variant_button.clicked.connect(self.delete_variant)
+        self.compare_combo = QComboBox()
+        self.compare_combo.setToolTip("Show where another variant differs: dashed outlines (grey: placed elsewhere here, red: missing here)")
+        self.compare_combo.activated.connect(lambda _index: self.show_current())
+
+        self.unit_combo = QComboBox()
+        for unit in UNITS:
+            self.unit_combo.addItem(f"{unit}s", unit)
+        self.unit_combo.setToolTip("What one step on the time axis is")
+        self.unit_combo.activated.connect(self._unit_chosen)
+        self.calendar_box = QCheckBox("from")
+        self.calendar_box.setToolTip("Show calendar dates; time 1 is this date")
+        self.calendar_box.toggled.connect(self._calendar_changed)
+        self.date_edit = QDateEdit()
+        self.date_edit.setCalendarPopup(True)
+        self.date_edit.setDisplayFormat("yyyy-MM-dd")
+        self.date_edit.setDateRange(QDate(1, 1, 1), QDate(9999, 12, 31))
+        self.date_edit.dateChanged.connect(self._calendar_changed)
+
+        top = QHBoxLayout()
+        top.setContentsMargins(6, 6, 6, 0)
+        top.addWidget(QLabel("Variant"))
+        top.addWidget(self.variant_combo)
+        for button in (self.duplicate_button, self.new_variant_button, self.delete_variant_button):
+            top.addWidget(button)
+        top.addSpacing(12)
+        top.addWidget(QLabel("Compare with"))
+        top.addWidget(self.compare_combo)
+        top.addSpacing(12)
+        top.addWidget(QLabel("Time in"))
+        top.addWidget(self.unit_combo)
+        top.addWidget(self.calendar_box)
+        top.addWidget(self.date_edit)
+        top.addStretch()
+
+        self.graph = TimelineGraph()
+        self.add_box_button = QPushButton("Add box")
+        self.add_box_button.setToolTip("Add a box in the middle of the view (or double-click the timeline)")
+        self.add_box_button.clicked.connect(self.graph.add_node_in_view)
+        fit_button = QPushButton("Fit")
+        fit_button.clicked.connect(self.graph.fit)
+        zoom_out, zoom_in = QToolButton(), QToolButton()
+        zoom_out.setText("−")
+        zoom_in.setText("+")
+        zoom_out.setToolTip("Show more time (Ctrl+wheel)")
+        zoom_in.setToolTip("Show less time, in more detail (Ctrl+wheel)")
+        zoom_out.clicked.connect(lambda: self.graph.zoom_by(-1))
+        zoom_in.clicked.connect(lambda: self.graph.zoom_by(1))
+        hint = QLabel("Double-click to add a box · drag a box up or down between lanes (its time stays) · "
+                      "Shift+drag to another box: leads to · right-click for more")
+        hint.setEnabled(False)
+        hint.setWordWrap(True)
+        graph_bar = QHBoxLayout()
+        graph_bar.addWidget(self.add_box_button)
+        graph_bar.addWidget(fit_button)
+        graph_bar.addWidget(zoom_out)
+        graph_bar.addWidget(zoom_in)
+        graph_bar.addWidget(hint, 1)
+        graph_area = QWidget()
+        graph_layout = QVBoxLayout(graph_area)
+        graph_layout.setContentsMargins(6, 6, 0, 6)
+        graph_layout.addLayout(graph_bar)
+        graph_layout.addWidget(self.graph, 1)
+
+        self.form = NodeForm()
+        form_scroll = QScrollArea()
+        form_scroll.setWidgetResizable(True)
+        form_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        form_scroll.setWidget(self.form)
+        form_scroll.setMinimumWidth(320)
+        timeline_page = QSplitter()
+        timeline_page.setChildrenCollapsible(False)
+        timeline_page.addWidget(graph_area)
+        timeline_page.addWidget(form_scroll)
+        timeline_page.setStretchFactor(0, 1)
+        timeline_page.setSizes([800, 360])
+
+        self.chapters_graph = ChaptersGraph()
+        chapters_hint = QLabel("Which chapters tell which events. Lines that cross: the story is told out of "
+                               "order. Shift+drag between a chapter and an event to link them · right-click "
+                               "to remove · double-click to open")
+        chapters_hint.setEnabled(False)
+        chapters_hint.setWordWrap(True)
+        chapters_page = QWidget()
+        chapters_layout = QVBoxLayout(chapters_page)
+        chapters_layout.setContentsMargins(6, 6, 6, 6)
+        chapters_layout.addWidget(chapters_hint)
+        chapters_layout.addWidget(self.chapters_graph, 1)
+
+        self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
+        self.tabs.addTab(timeline_page, "Timeline")
+        self.tabs.addTab(chapters_page, "Chapters")
+        self.tabs.currentChanged.connect(lambda _index: self.refresh())
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addLayout(top)
+        layout.addWidget(self.tabs, 1)
+
+        graph = self.graph
+        graph.changed.connect(self.changed)
+        graph.message.connect(self.message)
+        graph.open_requested.connect(self.open_requested)
+        graph.node_selected.connect(self.form.show_entity)
+        graph.edit_requested.connect(self._edit_node)
+        self.form.edited.connect(self._node_edited)
+        self.form.place_added.connect(lambda _place: self.changed.emit())
+        self.form.open_requested.connect(self.open_requested)
+        self.form.span_changed.connect(graph.set_span)
+        self.form.delete_button.clicked.connect(lambda: self.form.entity and graph.delete_node(self.form.entity))
+        self.chapters_graph.changed.connect(self.changed)
+        self.chapters_graph.open_requested.connect(self.open_requested)
+        self.chapters_graph.chapter_activated.connect(self.chapter_activated)
+
+    # --- variants -------------------------------------------------------------------------
+
+    @property
+    def timeline(self) -> Timeline:
+        wanted = self.story.document_settings.get(VARIANT_SETTING)
+        return next((item for item in self.story.timelines if item.id == wanted), self.story.timelines[0])
+
+    def set_story(self, story: Story) -> None:
+        self.story = story
+        if not story.timelines:
+            story.timelines.append(Timeline())
+        self.form.set_story(story)
+        self.show_current(fit=True)
+
+    def refresh(self) -> None:
+        """Shows edits made elsewhere (event titles, chapters)."""
+        self.show_current()
+
+    def select_variant(self, timeline: Timeline) -> None:
+        self.story.document_settings[VARIANT_SETTING] = timeline.id
+        self.show_current(fit=True)
+
+    def show_current(self, fit: bool = False) -> None:
+        timeline = self.timeline
+        compare_id = self.compare_combo.currentData()
+        self._filling = True
+        self.variant_combo.clear()
+        self.compare_combo.clear()
+        self.compare_combo.addItem("nothing", None)
+        for item in self.story.timelines:
+            self.variant_combo.addItem(item.name, item.id)
+            if item is not timeline:
+                self.compare_combo.addItem(item.name, item.id)
+        self.variant_combo.setCurrentIndex(self.variant_combo.findData(timeline.id))
+        self.compare_combo.setCurrentIndex(max(self.compare_combo.findData(compare_id), 0))
+        self.delete_variant_button.setEnabled(len(self.story.timelines) > 1)
+        self.unit_combo.setCurrentIndex(max(self.unit_combo.findData(timeline.unit), 0))
+        date = start_date(timeline)
+        self.calendar_box.setChecked(date is not None)
+        self.date_edit.setEnabled(date is not None)
+        if date is not None:
+            self.date_edit.setDate(date)
+        self._filling = False
+
+        compare = next((item for item in self.story.timelines if item.id == self.compare_combo.currentData()), None)
+        self.form.timeline = timeline
+        self.graph.show_timeline(self.story, timeline, compare)
+        if fit:
+            self.graph.fit()
+        if self.tabs.currentIndex() == CHAPTERS_TAB:
+            self.chapters_graph.show_story(self.story, timeline, self.chapter_titles())
+
+    def _variant_chosen(self, index: int) -> None:
+        timeline = next((item for item in self.story.timelines if item.id == self.variant_combo.itemData(index)),
+                        None)
+        if timeline is not None:
+            self.select_variant(timeline)
+
+    def _rename_variant(self) -> None:
+        if self._filling:
+            return
+        name = self.variant_combo.currentText().strip()
+        timeline = self.timeline
+        if name and name != timeline.name:
+            timeline.name = name
+            self.show_current()
+            self.changed.emit()
+
+    def unique_name(self, base: str) -> str:
+        names = {item.name for item in self.story.timelines}
+        if base not in names:
+            return base
+        number = 2
+        while f"{base} {number}" in names:
+            number += 1
+        return f"{base} {number}"
+
+    def duplicate_variant(self) -> Timeline:
+        copy = self.timeline.duplicate(self.unique_name(f"{self.timeline.name} copy"))
+        self.story.timelines.append(copy)
+        self.select_variant(copy)
+        self.changed.emit()
+        return copy
+
+    def new_variant(self) -> Timeline:
+        current = self.timeline
+        timeline = Timeline(name=self.unique_name("Variant"), unit=current.unit, start_date=current.start_date)
+        self.story.timelines.append(timeline)
+        self.select_variant(timeline)
+        self.changed.emit()
+        return timeline
+
+    def delete_variant(self) -> None:
+        if len(self.story.timelines) < 2:
+            return
+        timeline = self.timeline
+        answer = QMessageBox.question(self, "Delete variant",
+                                      f"Delete the timeline variant “{timeline.name}” and its "
+                                      f"{len(timeline.nodes)} boxes?",
+                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                      QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.story.timelines = [item for item in self.story.timelines if item is not timeline]
+        self.select_variant(self.story.timelines[0])
+        self.changed.emit()
+
+    # --- time axis -------------------------------------------------------------------------
+
+    def _unit_chosen(self, index: int) -> None:
+        self.timeline.unit = self.unit_combo.itemData(index)
+        self.show_current()
+        self.changed.emit()
+
+    def _calendar_changed(self) -> None:
+        if self._filling:
+            return
+        self.date_edit.setEnabled(self.calendar_box.isChecked())
+        value = self.date_edit.date().toString("yyyy-MM-dd") if self.calendar_box.isChecked() else ""
+        if value != self.timeline.start_date:
+            self.timeline.start_date = value
+            self.show_current()
+            self.changed.emit()
+
+    # --- boxes ------------------------------------------------------------------------------
+
+    def _edit_node(self, node: TimelineNode) -> None:
+        self.graph.select_node(node.id)
+        self.form.focus_title()
+
+    def _node_edited(self, node: TimelineNode) -> None:
+        self.graph.sync_node(node)
+        self.changed.emit()

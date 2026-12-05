@@ -185,6 +185,8 @@ class CharacterChecklist(QListWidget):
         super().__init__(parent)
         self._filling = False
         self.setToolTip("Tick the characters that belong here")
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setWordWrap(True)
         self.itemChanged.connect(self._item_changed)
 
     def show_characters(self, story: Story, ticked: list[str]) -> None:
@@ -197,7 +199,7 @@ class CharacterChecklist(QListWidget):
             item.setCheckState(Qt.CheckState.Checked if character.id in ticked else Qt.CheckState.Unchecked)
             self.addItem(item)
         if not story.characters:
-            item = QListWidgetItem("No characters yet: add them on the Characters board.")
+            item = QListWidgetItem("No characters yet (Characters board).")
             item.setFlags(Qt.ItemFlag.NoItemFlags)
             self.addItem(item)
         rows = min(max(self.count(), 2), CHECKLIST_ROWS)
@@ -212,6 +214,55 @@ class CharacterChecklist(QListWidget):
         for row in range(self.count()):
             item = self.item(row)
             if item.data(Qt.ItemDataRole.UserRole) == character_id:
+                item.setCheckState(Qt.CheckState.Checked if ticked else Qt.CheckState.Unchecked)
+
+    def _item_changed(self, _item: QListWidgetItem) -> None:
+        if not self._filling:
+            self.changed.emit(self.ticked())
+
+
+class ChapterChecklist(QListWidget):
+    """The manuscript's chapter titles with tick boxes; links to titles no chapter has are shown as missing."""
+
+    changed = Signal(list)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._filling = False
+        self.setToolTip("Tick the chapters that tell this")
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setWordWrap(True)
+        self.itemChanged.connect(self._item_changed)
+
+    def show_chapters(self, titles: list[str], ticked: list[str]) -> None:
+        self._filling = True
+        self.clear()
+        known = list(dict.fromkeys(title for title in titles if title.strip()))
+        for title in known + [title for title in ticked if title not in known]:
+            missing = title not in known
+            item = QListWidgetItem(f"{title}  (no such chapter now)" if missing else title)
+            item.setData(Qt.ItemDataRole.UserRole, title)
+            item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Checked if title in ticked else Qt.CheckState.Unchecked)
+            if missing:
+                item.setToolTip("A chapter with this title was renamed or deleted; untick to drop the link")
+            self.addItem(item)
+        if not self.count():
+            item = QListWidgetItem("No chapters yet (Heading 1 in the manuscript).")
+            item.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.addItem(item)
+        rows = min(max(self.count(), 2), CHECKLIST_ROWS)
+        self.setFixedHeight(rows * max(self.sizeHintForRow(0), 18) + 2 * self.frameWidth() + 4)
+        self._filling = False
+
+    def ticked(self) -> list[str]:
+        return [self.item(row).data(Qt.ItemDataRole.UserRole) for row in range(self.count())
+                if self.item(row).checkState() == Qt.CheckState.Checked]
+
+    def set_ticked(self, title: str, ticked: bool) -> None:
+        for row in range(self.count()):
+            item = self.item(row)
+            if item.data(Qt.ItemDataRole.UserRole) == title:
                 item.setCheckState(Qt.CheckState.Checked if ticked else Qt.CheckState.Unchecked)
 
     def _item_changed(self, _item: QListWidgetItem) -> None:

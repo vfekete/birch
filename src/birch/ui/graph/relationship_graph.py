@@ -8,20 +8,16 @@ from PySide6.QtCore import QEvent, QLineF, QPointF, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QAction,
     QBrush,
-    QFocusEvent,
     QFontMetrics,
-    QKeyEvent,
     QPainter,
     QPainterPath,
     QPainterPathStroker,
     QPalette,
     QPen,
     QPolygonF,
-    QTextCursor,
     QWheelEvent,
 )
 from PySide6.QtWidgets import (
-    QApplication,
     QGraphicsItem,
     QGraphicsLineItem,
     QGraphicsObject,
@@ -30,10 +26,8 @@ from PySide6.QtWidgets import (
     QGraphicsSceneContextMenuEvent,
     QGraphicsSceneMouseEvent,
     QGraphicsSimpleTextItem,
-    QGraphicsTextItem,
     QGraphicsView,
     QMenu,
-    QStyle,
     QStyleOptionGraphicsItem,
     QWidget,
 )
@@ -42,20 +36,15 @@ from birch.model.entities import Character, Relationship
 from birch.model.story import Story
 from birch.ui.boards.entity_board import Card, draw_picture
 from birch.ui.boards.pictures import PixmapCache
+from birch.ui.graph.items import EdgeLabel, arrow_head, palette_of
 
 POSITIONS_SETTING = "character_positions"
 NODE_WIDTH = 160
 NODE_HEIGHT = 52
 NODE_PICTURE_SIDE = 36
 PARALLEL_EDGE_SPACING = 34
-ARROW_SIZE = 10
 MIN_ZOOM, MAX_ZOOM = 0.15, 4.0
 SCENE_MARGIN = 400
-EDITING_MIN_WIDTH = 80
-
-
-def palette_of(widget: QWidget | None) -> QPalette:
-    return widget.palette() if widget is not None else QApplication.palette()
 
 
 class CharacterNode(QGraphicsObject):
@@ -140,90 +129,6 @@ class CharacterNode(QGraphicsObject):
         self.graph.show_node_menu(self, event.screenPos())
 
 
-class EdgeLabel(QGraphicsTextItem):
-    """The relationship's kind; double-click to type a new one (Enter keeps it, Escape doesn't)."""
-
-    def __init__(self, edge: RelationshipEdge) -> None:
-        super().__init__(edge)
-        self.edge = edge
-        self._before_editing = ""
-        self.setZValue(2)
-        self.show_kind()
-
-    def show_kind(self) -> None:
-        kind = self.edge.relationship.kind
-        self.setPlainText(kind or "?")
-        self.setToolTip(self.edge.description() + "\nDouble-click to rename · right-click for more")
-
-    def boundingRect(self) -> QRectF:
-        bounds = super().boundingRect()
-        if self.is_editing() and bounds.width() < EDITING_MIN_WIDTH:
-            bounds.setWidth(EDITING_MIN_WIDTH)  # room to click and type into an empty label
-        return bounds
-
-    def paint(self, painter: QPainter, option: QStyleOptionGraphicsItem, widget: QWidget | None = None) -> None:
-        palette = palette_of(widget)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        editing = self.textInteractionFlags() != Qt.TextInteractionFlag.NoTextInteraction
-        border = palette.color(QPalette.ColorRole.Highlight) if editing or self.edge.isSelected() \
-            else palette.color(QPalette.ColorRole.Mid)
-        painter.setPen(QPen(border, 1))
-        painter.setBrush(palette.color(QPalette.ColorRole.Window))
-        painter.drawRoundedRect(self.boundingRect().adjusted(1, 1, -1, -1), 6, 6)
-        self.setDefaultTextColor(palette.color(QPalette.ColorRole.Text))
-        option.state &= ~(QStyle.StateFlag.State_Selected | QStyle.StateFlag.State_HasFocus)  # no dashed frame
-        super().paint(painter, option, widget)
-
-    def start_editing(self) -> None:
-        self._before_editing = self.edge.relationship.kind
-        self.setPlainText(self._before_editing)
-        self.prepareGeometryChange()
-        self.setTextInteractionFlags(Qt.TextInteractionFlag.TextEditorInteraction)
-        self.setFocus(Qt.FocusReason.MouseFocusReason)
-        cursor = self.textCursor()
-        cursor.select(QTextCursor.SelectionType.Document)
-        self.setTextCursor(cursor)
-        self.edge.place_label()
-
-    def is_editing(self) -> bool:
-        return self.textInteractionFlags() != Qt.TextInteractionFlag.NoTextInteraction
-
-    def finish_editing(self, keep: bool) -> None:
-        if not self.is_editing():
-            return
-        self.prepareGeometryChange()
-        self.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
-        cursor = self.textCursor()
-        cursor.clearSelection()
-        self.setTextCursor(cursor)
-        kind = " ".join(self.toPlainText().split()) if keep else self._before_editing
-        self.show_kind()
-        self.edge.graph.rename_relationship(self.edge.relationship, kind)
-
-    def keyPressEvent(self, event: QKeyEvent) -> None:
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            self.finish_editing(keep=True)
-        elif event.key() == Qt.Key.Key_Escape:
-            self.finish_editing(keep=False)
-        else:
-            super().keyPressEvent(event)
-            self.edge.place_label()
-
-    def focusOutEvent(self, event: QFocusEvent) -> None:
-        super().focusOutEvent(event)
-        self.finish_editing(keep=True)
-
-    def mouseDoubleClickEvent(self, event: QGraphicsSceneMouseEvent) -> None:
-        if not self.is_editing():
-            self.start_editing()
-        else:
-            super().mouseDoubleClickEvent(event)
-
-    def contextMenuEvent(self, event: QGraphicsSceneContextMenuEvent) -> None:
-        if not self.is_editing():
-            self.edge.graph.show_edge_menu(self.edge, event.screenPos())
-
-
 class RelationshipEdge(QGraphicsPathItem):
     """A line between two nodes; curved when the same two characters have several relationships."""
 
@@ -240,6 +145,17 @@ class RelationshipEdge(QGraphicsPathItem):
         self.setZValue(0)
         self.label = EdgeLabel(self)
         self.update_path()
+
+    empty_label = "?"
+
+    def label_text(self) -> str:
+        return self.relationship.kind
+
+    def commit_label(self, text: str) -> None:
+        self.graph.rename_relationship(self.relationship, text)
+
+    def show_menu(self, screen_position) -> None:
+        self.graph.show_edge_menu(self, screen_position)
 
     def description(self) -> str:
         source, target = self.source.card.title or "Unnamed", self.target.card.title or "Unnamed"
@@ -312,13 +228,6 @@ def clip_to_node(center: QPointF, toward: QPointF) -> QPointF:
         return center
     scale = min((NODE_WIDTH / 2) / abs(dx) if dx else math.inf, (NODE_HEIGHT / 2) / abs(dy) if dy else math.inf)
     return QPointF(center.x() + dx * scale, center.y() + dy * scale)
-
-
-def arrow_head(tip: QPointF, angle_degrees: float) -> QPolygonF:
-    angle = math.radians(angle_degrees)
-    back = QPointF(math.cos(angle), -math.sin(angle)) * ARROW_SIZE
-    side = QPointF(math.sin(angle), math.cos(angle)) * (ARROW_SIZE / 2)
-    return QPolygonF([tip, tip - back + side, tip - back - side])
 
 
 def circle_positions(count: int) -> list[QPointF]:

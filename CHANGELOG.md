@@ -2,6 +2,40 @@
 
 Follows [semantic versioning](https://semver.org).
 
+## 0.9.0 — Timeline
+- Timeline section with two tabs: Timeline and Chapters.
+- Timeline: boxes placed in time (left to right) on lanes, with the time
+  axis pinned to the bottom of the view.
+  - Double-click empty space (or Add box) to add a box there; it takes the
+    first free lane, so boxes never cover each other.
+  - Dragging moves a box only up or down between lanes: its time span stays.
+    Change the time in the form beside the graph (from / to); if it would
+    then cover another box, it moves down a lane.
+  - Shift+drag from one box to another draws a “leads to” arrow, with an
+    optional label (double-click to type it). Arrows that go back in time
+    are red. Right-click a box for Edit / Open event card / Leads to /
+    Delete, right-click an arrow for Label / Delete.
+  - The form: title, time, linked event (Open its card, or make a New event
+    from the box), place, characters, notes.
+  - Time in hours, days, weeks, months or years; tick “from” and pick a
+    date to see calendar dates instead of “Day 3”. Ctrl+wheel or −/+ zoom
+    the time axis, Fit shows every box.
+- Variants: Duplicate, New, Delete, rename by typing in the Variant box.
+  Each variant has its own boxes, arrows and time unit. “Compare with”
+  shows where another variant differs as dashed outlines (grey: placed
+  elsewhere here, red: missing here).
+- Chapters tab: chapters in reading order on top, events in timeline order
+  below, a line for every chapter that tells an event. Crossing lines show
+  where the story is told out of order. Shift+drag between a chapter and
+  an event to link them, right-click a line to remove it, double-click a
+  chapter to go to it in the manuscript, double-click an event to open its
+  card.
+- Events are linked to chapters by title (also in the event's form:
+  Chapters). After renaming a chapter, its links show as a red “missing
+  chapter”; right-click it to link them to another chapter.
+- `tests/mock-data/mock-story.birch`: a Lorem Ipsum story that uses every
+  part of Birch, made by `scripts/make_mock_story.py`.
+
 ## 0.8.0 — Places, Events and Inspirations boards
 - Three new boards, each with cards, a filter and a form beside them, like
   the Characters board.

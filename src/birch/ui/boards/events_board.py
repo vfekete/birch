@@ -21,6 +21,7 @@ class EventForm(EntityForm):
         self.characters_list = self.checklist("character_ids")
         self.notes_edit = self.text_edit("notes", "Who says what, why it matters, what it could lead to…",
                                          minimum=180)
+        self.chapters_list = self.chapter_list("chapters")
         self.used_box = self.check_box("used", "Used in the story")
         self.used_box.setToolTip("Tick it once the event is written into the manuscript")
         self.fields.addRow("Title", self.title_edit)
@@ -28,6 +29,7 @@ class EventForm(EntityForm):
         self.fields.addRow("Place", self.place_combo_box)
         self.fields.addRow("Characters", self.characters_list)
         self.fields.addRow("Notes", self.notes_edit)
+        self.fields.addRow("Chapters", self.chapters_list)
         self.fields.addRow("", self.used_box)
         self.show_entity(None)
 

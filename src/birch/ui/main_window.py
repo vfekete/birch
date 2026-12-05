@@ -31,6 +31,7 @@ from birch.ui.boards.characters_view import CharactersView
 from birch.ui.boards.events_board import EventsBoard
 from birch.ui.boards.inspirations_board import InspirationsBoard
 from birch.ui.boards.places_board import PlacesBoard
+from birch.ui.timeline_view import TimelineView
 from birch.ui.editor.chapters_view import ChaptersView
 from birch.storage.birch_file import FILE_EXTENSION, BirchFileError
 from birch.settings import THEME_DARK, THEME_LIGHT, THEME_SYSTEM, Settings
@@ -64,20 +65,6 @@ SECTIONS = (
     Section("timeline", "Timeline", "What happens when and leads to what, in several variants.", "0.9.0"),
     Section("inspirations", "Inspirations", "Seemingly unrelated ideas to turn into story later.", "0.8.0"),
 )
-
-
-class PlaceholderView(QWidget):
-    def __init__(self, section: Section, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        title = QLabel(f"<h2>{section.title}</h2>")
-        description = QLabel(section.description)
-        planned = QLabel(f"<i>Planned for version {section.planned_version}.</i>")
-        layout = QVBoxLayout(self)
-        layout.addStretch()
-        for label in (title, description, planned):
-            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            layout.addWidget(label)
-        layout.addStretch()
 
 
 class MainWindow(QMainWindow):
@@ -175,19 +162,36 @@ class MainWindow(QMainWindow):
             self.boards[section.key] = board
             if section.key == "characters":
                 self.characters_view = board
+            if section.key == "events":
+                board.form.chapter_titles = self.chapter_titles
             return board
-        return PlaceholderView(section)
+        if section.key == "timeline":
+            self.timeline_view = TimelineView()
+            self.timeline_view.chapter_titles = self.chapter_titles
+            self.timeline_view.changed.connect(self._board_changed)
+            self.timeline_view.open_requested.connect(self.open_entity)
+            self.timeline_view.chapter_activated.connect(self.go_to_chapter)
+            self.timeline_view.message.connect(lambda text: self.statusBar().showMessage(text, 5000))
+            return self.timeline_view
+        raise ValueError(f"no view for section {section.key}")
 
     def _show_section(self, row: int) -> None:
         self.section_stack.setCurrentIndex(row)
         widget = self.section_stack.currentWidget()
-        if widget in self.boards.values():
+        if widget in self.boards.values() or widget is self.timeline_view:
             widget.refresh()  # other boards may have added places or renamed characters
         # The manuscript's actions (Ctrl+B, Ctrl+V, …) mustn't act on a hidden editor.
         self.chapter_actions.setEnabled(self.section_stack.currentWidget() is self.chapters_view)
 
     def show_section(self, key: str) -> None:
         self.section_list.setCurrentRow(next(index for index, item in enumerate(SECTIONS) if item.key == key))
+
+    def chapter_titles(self) -> list[str]:
+        return list(self.chapters_view.chapter_index.titles)
+
+    def go_to_chapter(self, index: int) -> None:
+        self.show_section("chapters")
+        self.chapters_view.go_to_chapter(index)
 
     def open_entity(self, entity_id: str) -> None:
         """Shows a character, place, event or inspiration on its board."""
@@ -302,6 +306,7 @@ class MainWindow(QMainWindow):
         self._loading_story = True
         for board in self.boards.values():
             board.set_story(story)
+        self.timeline_view.set_story(story)
         zoom = story.document_settings.get(ZOOM_SETTING, 100)
         position = story.document_settings.get(CURSOR_SETTING, 0)
         self.chapters_view.load_manuscript(

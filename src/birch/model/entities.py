@@ -37,6 +37,7 @@ class Event:
     place_id: str | None = None
     notes: str = ""
     used: bool = False
+    chapters: list[str] = field(default_factory=list)  # titles of the chapters that tell it
     id: str = field(default_factory=new_id)
 
 

@@ -59,6 +59,9 @@ class Story:
             place.character_ids = [item for item in place.character_ids if item != character_id]
         for event in self.events:
             event.character_ids = [item for item in event.character_ids if item != character_id]
+        for timeline in self.timelines:
+            for node in timeline.nodes:
+                node.character_ids = [item for item in node.character_ids if item != character_id]
         self._forget(removed)
 
     def remove_place(self, place_id: str) -> None:
@@ -70,6 +73,10 @@ class Story:
         for event in self.events:
             if event.place_id == place_id:
                 event.place_id = None
+        for timeline in self.timelines:
+            for node in timeline.nodes:
+                if node.place_id == place_id:
+                    node.place_id = None
         self._forget(removed)
 
     def remove_event(self, event_id: str) -> None:

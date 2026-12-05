@@ -1,0 +1,372 @@
+import pytest
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QMessageBox
+
+from birch.model import Character, Event, Place, Timeline, TimelineEdge, TimelineNode
+from birch.model.story import Story
+from birch.storage.birch_file import load_story, save_story
+from birch.ui.boards.events_board import EventsBoard
+from birch.ui.graph.chapters_graph import MISSING
+from birch.ui.graph.time_axis import span_label, tick_step, time_label
+from birch.ui.graph.timeline_graph import LANE_HEIGHT, TimelineNodeItem, free_lane
+from birch.ui.main_window import MainWindow
+from birch.ui.timeline_view import CHAPTERS_TAB, VARIANT_SETTING, TimelineView
+
+
+def sample_story():
+    arrive, letter, past = Event(title="Arrive", chapters=["One"]), Event(title="Letter", chapters=["Two"]), \
+        Event(title="Childhood", chapters=["Three", "Gone"])
+    timeline = Timeline(name="Main")
+    first = TimelineNode(start=1, end=3, lane=0, event_id=arrive.id)
+    second = TimelineNode(start=3, end=4, lane=1, event_id=letter.id)
+    third = TimelineNode(title="Storm", start=2, end=6, lane=2)
+    timeline.nodes = [first, second, third]
+    timeline.edges = [TimelineEdge(first.id, second.id, "finds")]
+    story = Story(events=[arrive, letter, past], timelines=[timeline])
+    return story, timeline, (first, second, third)
+
+
+def make_view(qtbot, story, titles=("One", "Two", "Three")):
+    view = TimelineView()
+    qtbot.addWidget(view)
+    view.chapter_titles = lambda: list(titles)
+    view.resize(1200, 700)
+    view.show()
+    view.set_story(story)
+    return view
+
+
+# --- model and labels ------------------------------------------------------------------
+
+def test_duplicate_gets_new_ids_and_keeps_arrows():
+    _story, timeline, (first, second, _third) = sample_story()
+    copy = timeline.duplicate("Alt")
+    assert copy.name == "Alt" and copy.id != timeline.id
+    assert {node.id for node in copy.nodes}.isdisjoint({node.id for node in timeline.nodes})
+    edge = copy.edges[0]
+    assert (copy.node(edge.from_id).start, copy.node(edge.to_id).start) == (1, 3)
+    copy.nodes[0].lane = 5
+    assert first.lane == 0
+
+
+def test_removing_nodes_and_entities_cleans_the_timeline():
+    story, timeline, (first, second, third) = sample_story()
+    anna, cafe = Character(name="Anna"), Place(name="Café")
+    story.characters, story.places = [anna], [cafe]
+    third.character_ids, third.place_id = [anna.id], cafe.id
+    story.remove_character(anna.id)
+    story.remove_place(cafe.id)
+    assert third.character_ids == [] and third.place_id is None
+    timeline.remove_node(first.id)
+    assert timeline.edges == []
+
+
+def test_saved_timelines_round_trip(tmp_path):
+    story, timeline, _nodes = sample_story()
+    timeline.unit, timeline.start_date = "month", "1961-05-01"
+    save_story(story, tmp_path / "t.birch")
+    loaded = load_story(tmp_path / "t.birch")
+    assert loaded.timelines[0].unit == "month" and loaded.timelines[0].start_date == "1961-05-01"
+    assert loaded.timelines[0].edges[0].label == "finds"
+    assert loaded.events[2].chapters == ["Three", "Gone"]
+
+
+@pytest.mark.parametrize("unit, start, time, expected", [
+    ("day", "", 3, "Day 3"),
+    ("year", "", 2.5, "Year 2.5"),
+    ("day", "1961-05-12", 1, "12 May 1961"),
+    ("day", "1961-05-12", 21, "1 Jun 1961"),
+    ("week", "1961-05-12", 2, "19 May 1961"),
+    ("month", "1961-05-12", 9, "Jan 1962"),
+    ("year", "1961-05-12", 0, "1960"),
+    ("hour", "1961-05-12", 25, "13 May 1961, 00:00"),
+])
+def test_time_labels(unit, start, time, expected):
+    assert time_label(Timeline(unit=unit, start_date=start), time) == expected
+
+
+def test_span_label_and_ticks():
+    timeline = Timeline()
+    assert span_label(timeline, 3, 5) == "Day 3 – Day 4"
+    assert span_label(timeline, 3, 4) == "Day 3"
+    assert tick_step(80) == 1 and tick_step(10) == 10
+
+
+# --- timeline graph ------------------------------------------------------------------------
+
+def test_graph_draws_boxes_and_arrows(qtbot):
+    story, timeline, (first, _second, _third) = sample_story()
+    view = make_view(qtbot, story)
+    graph = view.graph
+    assert len(graph.items) == 3 and len(graph.edge_items) == 1
+    item = graph.items[first.id]
+    assert item.pos().x() == graph.x_of(1)
+    assert item.width == 2 * graph.pixels_per_unit
+
+
+def test_boxes_move_only_between_lanes(qtbot):
+    story, timeline, (first, second, third) = sample_story()
+    view = make_view(qtbot, story)
+    graph = view.graph
+    changes = []
+    graph.changed.connect(lambda: changes.append(1))
+    item = graph.items[first.id]
+    item.setPos(QPointF(999, graph.y_of(3)))
+    assert item.pos().x() == graph.x_of(1)  # time never changes by dragging
+    graph.node_item_released(item)
+    assert first.lane == 3 and changes
+
+    item.setPos(QPointF(0, graph.y_of(2)))  # Storm is there at that time
+    messages = []
+    graph.message.connect(messages.append)
+    graph.node_item_released(item)
+    assert first.lane == 3 and messages
+
+
+def test_adding_a_box_finds_a_free_lane(qtbot):
+    story, timeline, (first, _second, _third) = sample_story()
+    view = make_view(qtbot, story)
+    node = view.graph.add_node(2, 0)
+    assert node.lane == 1  # Arrive (1-3) takes lane 0; Letter starts at 3, so lane 1 is free
+    assert view.form.entity is node
+    assert free_lane(timeline, TimelineNode(start=10, end=11), 0) == 0
+
+
+def test_double_click_on_empty_space_adds_a_box(qtbot):
+    story, timeline, _nodes = sample_story()
+    view = make_view(qtbot, story)
+    graph = view.graph
+    point = graph.mapFromScene(QPointF(graph.x_of(12.5), 4 * LANE_HEIGHT + 10))
+    QTest.mouseDClick(graph.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point)
+    node = timeline.nodes[-1]
+    assert (node.start, node.end, node.lane) == (12, 13, 4)
+
+
+def test_form_changes_the_time_span(qtbot):
+    story, timeline, (first, second, third) = sample_story()
+    view = make_view(qtbot, story)
+    view.graph.select_node(second.id)
+    form = view.form
+    assert form.start_spin.value() == 3
+    form.end_spin.setValue(2)  # before the start: becomes start + 1
+    assert (second.start, second.end) == (3, 4)
+    form.start_spin.setValue(10)
+    assert (second.start, second.end) == (10, 11)
+    assert view.graph.items[second.id].pos().x() == view.graph.x_of(10)
+    form.start_spin.setValue(2)  # would cover Arrive on lane 0? no: lane 1 is free at 2-3
+    assert second.lane == 1
+    view.graph.select_node(first.id)
+    form.end_spin.setValue(4)  # now covers Letter? Letter is on lane 1, Arrive on lane 0: fine
+    assert first.lane == 0
+
+
+def test_form_links_and_creates_events(qtbot):
+    story, timeline, (first, second, third) = sample_story()
+    view = make_view(qtbot, story)
+    opened = []
+    view.open_requested.connect(opened.append)
+    view.graph.select_node(third.id)
+    form = view.form
+    assert form.new_event_button.isEnabled() and not form.open_event_button.isEnabled()
+    event = form.new_event()
+    assert third.event_id == event.id and event.title == "Storm"
+    form.open_event_button.click()
+    assert opened == [event.id]
+    form.event_combo.setCurrentIndex(0)
+    form.event_combo.activated.emit(0)
+    assert third.event_id is None
+
+
+def test_connect_rename_and_delete_arrows(qtbot):
+    story, timeline, (first, second, third) = sample_story()
+    view = make_view(qtbot, story)
+    graph = view.graph
+    messages = []
+    graph.message.connect(messages.append)
+    edge = graph.connect_nodes(third, first)
+    assert edge in timeline.edges and "back in time" in messages[-1]
+    assert graph.connect_nodes(third, first) is edge  # no duplicates
+    arrow = next(item for item in graph.edge_items if item.edge is edge)
+    assert arrow.goes_back()
+    assert not arrow.label.isVisible()  # empty label
+    arrow.label.start_editing()
+    arrow.label.setPlainText("causes")
+    arrow.label.finish_editing(keep=True)
+    assert edge.label == "causes"
+    graph.delete_edge(edge)
+    assert edge not in timeline.edges
+
+
+def test_shift_drag_connects_boxes(qtbot):
+    story, timeline, (first, second, third) = sample_story()
+    view = make_view(qtbot, story)
+    graph = view.graph
+    start = graph.mapFromScene(graph.items[third.id].sceneBoundingRect().center())
+    end = graph.mapFromScene(graph.items[second.id].sceneBoundingRect().center())
+    viewport = graph.viewport()
+    QTest.mousePress(viewport, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier, start)
+    QTest.mouseMove(viewport, end)
+    QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier, end)
+    assert (timeline.edges[-1].from_id, timeline.edges[-1].to_id) == (third.id, second.id)
+    assert (third.start, third.lane) == (2, 2)
+
+
+def test_node_menu_deletes_and_connects(qtbot):
+    story, timeline, (first, second, third) = sample_story()
+    view = make_view(qtbot, story)
+    menu = view.graph.node_menu(view.graph.items[first.id])
+    leads_to = next(action.menu() for action in menu.actions() if action.text() == "Leads to")
+    next(action for action in leads_to.actions() if action.text().startswith("Storm")).trigger()
+    assert timeline.edges[-1].to_id == third.id
+    next(action for action in menu.actions() if action.text() == "Delete box").trigger()
+    assert first not in timeline.nodes and all(first.id not in (e.from_id, e.to_id) for e in timeline.edges)
+
+
+def test_zoom_keeps_the_time_under_the_mouse(qtbot):
+    story, _timeline, _nodes = sample_story()
+    view = make_view(qtbot, story)
+    graph = view.graph
+    before = graph.time_at(graph.mapToScene(200, 0).x())
+    graph.zoom_by(2, 200)
+    after = graph.time_at(graph.mapToScene(200, 0).x())
+    assert abs(after - before) < 0.1
+
+
+# --- variants -------------------------------------------------------------------------------
+
+def test_variants_duplicate_rename_switch_and_delete(qtbot, monkeypatch):
+    story, timeline, (first, _second, _third) = sample_story()
+    view = make_view(qtbot, story)
+    copy = view.duplicate_variant()
+    assert copy.name == "Main copy" and view.timeline is copy
+    assert story.document_settings[VARIANT_SETTING] == copy.id
+    view.graph.items[copy.nodes[0].id].setPos(0, view.graph.y_of(4))
+    view.graph.node_item_released(view.graph.items[copy.nodes[0].id])
+    assert copy.nodes[0].lane == 4 and first.lane == 0
+
+    view.variant_combo.setEditText("Flashback first")
+    view.variant_combo.lineEdit().editingFinished.emit()
+    assert copy.name == "Flashback first"
+
+    view.compare_combo.setCurrentIndex(1)
+    view.show_current()
+    assert [(node.lane, matched) for node, matched in view.graph.compare_differences()] == [(0, True)]
+
+    view.variant_combo.setCurrentIndex(0)
+    view.variant_combo.activated.emit(0)
+    assert view.timeline is timeline
+    new = view.new_variant()
+    assert new.name == "Variant" and new.nodes == []
+
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
+    view.delete_variant()
+    assert new not in story.timelines and len(story.timelines) == 2
+
+
+def test_unit_and_calendar(qtbot):
+    story, timeline, _nodes = sample_story()
+    view = make_view(qtbot, story)
+    view.unit_combo.setCurrentIndex(view.unit_combo.findData("year"))
+    view.unit_combo.activated.emit(view.unit_combo.currentIndex())
+    assert timeline.unit == "year"
+    view.calendar_box.setChecked(True)
+    assert timeline.start_date == view.date_edit.date().toString("yyyy-MM-dd")
+    view.calendar_box.setChecked(False)
+    assert timeline.start_date == ""
+
+
+# --- chapters graph -------------------------------------------------------------------------
+
+def test_chapters_graph_orders_events_by_time_and_shows_missing_chapters(qtbot):
+    story, timeline, (first, second, _third) = sample_story()
+    first.start, first.end = 20, 21  # Arrive now happens after Letter
+    view = make_view(qtbot, story)
+    view.tabs.setCurrentIndex(CHAPTERS_TAB)
+    graph = view.chapters_graph
+    assert [event.title for event in graph.ordered_events()] == ["Letter", "Arrive", "Childhood"]
+    assert [box.kind for box in graph.chapter_boxes][-1] == MISSING
+    assert len(graph.links) == 4
+    assert graph.event_boxes[story.events[2].id].subtitle == "not on this timeline"
+
+
+def test_chapters_graph_links_unlinks_and_relinks(qtbot):
+    story, timeline, _nodes = sample_story()
+    view = make_view(qtbot, story)
+    view.tabs.setCurrentIndex(CHAPTERS_TAB)
+    graph = view.chapters_graph
+    arrive, letter, past = story.events
+    pair = graph._linkable(graph.event_boxes[arrive.id], graph.chapter_boxes[2])
+    graph.link(*pair)
+    assert arrive.chapters == ["One", "Three"]
+    graph.unlink("One", arrive.id)
+    assert arrive.chapters == ["Three"]
+    assert graph._linkable(graph.chapter_boxes[0], graph.chapter_boxes[1]) is None
+    graph.relink("Gone", "Two")
+    assert past.chapters == ["Three", "Two"]
+    assert all(box.kind != MISSING for box in graph.chapter_boxes)
+
+
+def test_chapters_graph_shift_drag(qtbot):
+    story, _timeline, _nodes = sample_story()
+    view = make_view(qtbot, story)
+    view.tabs.setCurrentIndex(CHAPTERS_TAB)
+    graph = view.chapters_graph
+    arrive = story.events[0]
+    start = graph.mapFromScene(graph.chapter_boxes[1].sceneBoundingRect().center())
+    end = graph.mapFromScene(graph.event_boxes[arrive.id].sceneBoundingRect().center())
+    viewport = graph.viewport()
+    QTest.mousePress(viewport, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier, start)
+    QTest.mouseMove(viewport, end)
+    QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier, end)
+    assert arrive.chapters == ["One", "Two"]
+
+
+def test_event_form_ticks_chapters(qtbot):
+    story, _timeline, _nodes = sample_story()
+    board = EventsBoard()
+    qtbot.addWidget(board)
+    board.form.chapter_titles = lambda: ["One", "Two", "Three"]
+    board.show()
+    board.set_story(story)
+    board.select(story.events[2].id)
+    checklist = board.event_form.chapters_list
+    assert checklist.count() == 4  # three chapters and the missing one
+    assert "no such chapter" in checklist.item(3).text()
+    checklist.set_ticked("Gone", False)
+    checklist.set_ticked("One", True)
+    assert story.events[2].chapters == ["One", "Three"]
+
+
+# --- main window ---------------------------------------------------------------------------
+
+@pytest.fixture
+def window(qtbot, settings):
+    window = MainWindow(settings)
+    window.show()
+    yield window
+    window.document.set_modified(False)
+    window.close()
+    window.deleteLater()
+
+
+def test_timeline_section_follows_the_manuscript(qtbot, window):
+    story, timeline, _nodes = sample_story()
+    story.manuscript_html = "<h1>One</h1><p>a</p><h1>Two</h1><p>b</p><h1>Three</h1><p>c</p>"
+    window.document.story = story
+    window.document.story_replaced.emit()
+    qtbot.waitUntil(lambda: not window._loading_story)
+    assert window.chapter_titles() == ["One", "Two", "Three"]
+    window.show_section("timeline")
+    view = window.timeline_view
+    view.tabs.setCurrentIndex(CHAPTERS_TAB)
+    assert [box.title for box in view.chapters_graph.chapter_boxes] == ["One", "Two", "Three", "Gone"]
+    view.chapters_graph.chapter_activated.emit(1)
+    assert window.section_stack.currentWidget() is window.chapters_view
+    assert window.chapters_view.chapter_panel.list.currentRow() == 1
+
+    window.show_section("timeline")
+    view.graph.add_node(30, 0, "New")
+    assert window.document.modified
+    view.graph.open_requested.emit(story.events[0].id)
+    assert window.boards["events"].current_entity is story.events[0]

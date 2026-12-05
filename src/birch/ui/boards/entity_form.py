@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QCheckBox, QFormLayout, QLabel, QLineEdit, QPlainT
 
 from birch.model.story import Story
 from birch.ui.boards.entity_board import Card
-from birch.ui.boards.fields import CharacterChecklist, PictureField, PlaceCombo, TagsEdit
+from birch.ui.boards.fields import ChapterChecklist, CharacterChecklist, PictureField, PlaceCombo, TagsEdit
 from birch.ui.boards.pictures import PixmapCache
 
 TITLE_ATTRIBUTES = ("name", "title")
@@ -26,6 +26,7 @@ class EntityForm(QWidget):
         self.story = Story()
         self.entity = None
         self.pixmaps = PixmapCache()
+        self.chapter_titles = lambda: []  # the manuscript's chapter titles, set by the main window
         self.picture_field: PictureField | None = None
         self._loading = False
         self._bindings: list[tuple[QWidget, str]] = []
@@ -99,6 +100,12 @@ class EntityForm(QWidget):
         self._bindings.append((checklist, attribute))
         return checklist
 
+    def chapter_list(self, attribute: str) -> ChapterChecklist:
+        checklist = ChapterChecklist()
+        checklist.changed.connect(lambda titles: self.set_value(attribute, titles))
+        self._bindings.append((checklist, attribute))
+        return checklist
+
     def tags_edit(self, attribute: str) -> TagsEdit:
         edit = TagsEdit()
         edit.tags_changed.connect(lambda tags: self.set_value(attribute, tags))
@@ -127,6 +134,8 @@ class EntityForm(QWidget):
     def _fill(self, widget: QWidget, value) -> None:
         if isinstance(widget, PlaceCombo):
             widget.show_place(self.story, value)
+        elif isinstance(widget, ChapterChecklist):
+            widget.show_chapters(self.chapter_titles(), value)
         elif isinstance(widget, CharacterChecklist):
             widget.show_characters(self.story, value)
         elif isinstance(widget, TagsEdit):
