@@ -37,6 +37,7 @@ from birch.model.story import Story
 from birch.ui.boards.entity_board import Card, draw_picture
 from birch.ui.boards.pictures import PixmapCache
 from birch.ui.graph.items import EdgeLabel, arrow_head, palette_of
+from birch.ui.theme import selected_fill
 
 POSITIONS_SETTING = "character_positions"
 NODE_WIDTH = 160
@@ -82,7 +83,7 @@ class CharacterNode(QGraphicsObject):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         border = palette.color(QPalette.ColorRole.Highlight) if highlighted else palette.color(QPalette.ColorRole.Mid)
         painter.setPen(QPen(border, 2.5 if highlighted else 1.2))
-        painter.setBrush(palette.color(QPalette.ColorRole.Base))
+        painter.setBrush(selected_fill(palette) if highlighted else palette.color(QPalette.ColorRole.Base))
         painter.drawRoundedRect(self.rect(), 8, 8)
         picture = QRect(int(-NODE_WIDTH / 2 + 8), int(-NODE_PICTURE_SIDE / 2), NODE_PICTURE_SIDE, NODE_PICTURE_SIDE)
         draw_picture(painter, picture, self.card)

@@ -426,3 +426,50 @@ def test_lane_menu_inserts_and_removes_lanes(qtbot):
     assert actions["Remove this lane"].isEnabled()
     actions["Remove this lane"].trigger()
     assert (second.lane, third.lane) == (1, 2)
+
+
+# --- changing the unit keeps the dates -----------------------------------------------------
+
+def test_changing_the_unit_keeps_every_box_on_its_date():
+    from birch.ui.graph.time_axis import change_unit
+    timeline = Timeline(unit="day", start_date="1893-05-03")
+    node = TimelineNode(start=109, end=110)  # 19 August 1893
+    timeline.nodes = [node]
+    labels = {}
+    for unit in ("year", "month", "week", "hour", "day"):
+        change_unit(timeline, unit)
+        labels[unit] = time_label(timeline, node.start)
+    assert labels == {"year": "1893", "month": "Aug 1893", "week": "19 Aug 1893",
+                      "hour": "19 Aug 1893, 00:00", "day": "19 Aug 1893"}
+    assert (node.start, node.end) == (109, 110)  # exactly, after the round trip
+
+
+def test_changing_the_unit_without_a_calendar_uses_average_lengths():
+    from birch.ui.graph.time_axis import change_unit
+    timeline = Timeline(unit="day")
+    node = TimelineNode(start=1, end=366.2425)
+    timeline.nodes = [node]
+    change_unit(timeline, "year")
+    assert (node.start, node.end) == (1, 2)
+    change_unit(timeline, "day")
+    assert (node.start, node.end) == (1, 366.2425)
+
+
+def test_unit_box_converts_and_fits(qtbot):
+    story, timeline, (first, _second, _third) = sample_story()
+    timeline.start_date = "1893-05-03"
+    view = make_view(qtbot, story)
+    view.unit_combo.setCurrentIndex(view.unit_combo.findData("week"))
+    view.unit_combo.activated.emit(view.unit_combo.currentIndex())
+    assert timeline.unit == "week"
+    assert time_label(timeline, first.start) == "3 May 1893"
+
+
+def test_selected_things_get_a_tinted_background(qapp):
+    from PySide6.QtGui import QPalette
+
+    from birch.ui.theme import selected_fill
+    palette = QPalette()
+    base = palette.color(QPalette.ColorRole.Base)
+    assert selected_fill(palette) != base
+    assert selected_fill(palette, base) == selected_fill(palette)

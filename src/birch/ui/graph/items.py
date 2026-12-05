@@ -16,6 +16,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from birch.ui.theme import selected_fill
+
 ARROW_SIZE = 10
 EDITING_MIN_WIDTH = 80
 
@@ -64,7 +66,8 @@ class EdgeLabel(QGraphicsTextItem):
         border = palette.color(QPalette.ColorRole.Highlight) if editing or self.edge.isSelected() \
             else palette.color(QPalette.ColorRole.Mid)
         painter.setPen(QPen(border, 1))
-        painter.setBrush(palette.color(QPalette.ColorRole.Window))
+        window = palette.color(QPalette.ColorRole.Window)
+        painter.setBrush(selected_fill(palette, window) if editing or self.edge.isSelected() else window)
         painter.drawRoundedRect(self.boundingRect().adjusted(1, 1, -1, -1), 6, 6)
         self.setDefaultTextColor(palette.color(QPalette.ColorRole.Text))
         option.state &= ~(QStyle.StateFlag.State_Selected | QStyle.StateFlag.State_HasFocus)  # no dashed frame

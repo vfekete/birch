@@ -10,6 +10,7 @@ from birch.model.timeline import Timeline
 
 TICK_STEPS = (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000)
 MIN_TICK_GAP = 70  # pixels between labelled ticks
+MS_PER_DAY = 86_400_000
 
 
 def tick_step(pixels_per_unit: float, min_gap: float = MIN_TICK_GAP) -> int:
@@ -38,16 +39,57 @@ def date_time_at(timeline: Timeline, time: float) -> QDateTime | None:
     fraction = offset - whole
     moment = QDateTime(date, QTime(0, 0))
     if timeline.unit == "hour":
-        return moment.addSecs(round(offset * 3600))
+        return moment.addMSecs(round(offset * 3_600_000))
     if timeline.unit == "day":
-        return moment.addSecs(round(offset * 86400))
+        return moment.addMSecs(round(offset * MS_PER_DAY))
     if timeline.unit == "week":
-        return moment.addSecs(round(offset * 7 * 86400))
+        return moment.addMSecs(round(offset * 7 * MS_PER_DAY))
     if timeline.unit == "month":
         moment = moment.addMonths(whole)
-        return moment.addSecs(round(fraction * moment.date().daysInMonth() * 86400))
+        return moment.addMSecs(round(fraction * moment.date().daysInMonth() * MS_PER_DAY))
     moment = moment.addYears(whole)
-    return moment.addSecs(round(fraction * moment.date().daysInYear() * 86400))
+    return moment.addMSecs(round(fraction * moment.date().daysInYear() * MS_PER_DAY))
+
+
+DAYS_PER_UNIT = {"hour": 1 / 24, "day": 1.0, "week": 7.0, "month": 365.2425 / 12, "year": 365.2425}
+TIME_DECIMALS = 9
+SNAP = 1e-6  # a converted time this close to a whole unit is that unit: day 109 stays 109 after a round trip
+
+
+def time_of_moment(timeline: Timeline, moment: QDateTime) -> float:
+    """The inverse of date_time_at: the time (in the timeline's unit) of a calendar moment."""
+    start = QDateTime(start_date(timeline), QTime(0, 0))
+    milliseconds = start.msecsTo(moment)
+    if timeline.unit in ("hour", "day", "week"):
+        return 1 + milliseconds / (DAYS_PER_UNIT[timeline.unit] * MS_PER_DAY)
+    step = (lambda count: start.addMonths(count)) if timeline.unit == "month" else (lambda count: start.addYears(count))
+    whole = math.floor(milliseconds / (DAYS_PER_UNIT[timeline.unit] * MS_PER_DAY))
+    while step(whole) > moment:
+        whole -= 1
+    while step(whole + 1) <= moment:
+        whole += 1
+    length = step(whole).msecsTo(step(whole + 1))
+    return 1 + whole + step(whole).msecsTo(moment) / length
+
+
+def convert_time(timeline: Timeline, time: float, unit: str) -> float:
+    """The same moment in another unit: through the calendar with a start date, else by average lengths."""
+    moment = date_time_at(timeline, time)
+    if moment is not None:
+        converted = time_of_moment(Timeline(unit=unit, start_date=timeline.start_date), moment)
+    else:
+        converted = 1 + (time - 1) * DAYS_PER_UNIT[timeline.unit] / DAYS_PER_UNIT[unit]
+    converted = round(converted, TIME_DECIMALS)
+    return float(round(converted)) if abs(converted - round(converted)) < SNAP else converted
+
+
+def change_unit(timeline: Timeline, unit: str) -> None:
+    """Every box keeps its place in time; only the unit of the numbers changes."""
+    if unit == timeline.unit:
+        return
+    for node in timeline.nodes:
+        node.start, node.end = convert_time(timeline, node.start, unit), convert_time(timeline, node.end, unit)
+    timeline.unit = unit
 
 
 def number(value: float) -> str:

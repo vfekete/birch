@@ -29,7 +29,7 @@ from birch.services.consistency import VARIANT_SETTING
 from birch.ui.boards.entity_board import Card
 from birch.ui.boards.entity_form import EntityForm
 from birch.ui.graph.chapters_graph import ChaptersGraph
-from birch.ui.graph.time_axis import span_label, start_date
+from birch.ui.graph.time_axis import change_unit, span_label, start_date
 from birch.ui.graph.timeline_graph import TimelineGraph
 
 TIME_LIMIT = 1_000_000
@@ -185,7 +185,7 @@ class TimelineView(QWidget):
         self.unit_combo = QComboBox()
         for unit in UNITS:
             self.unit_combo.addItem(f"{unit}s", unit)
-        self.unit_combo.setToolTip("What one step on the time axis is")
+        self.unit_combo.setToolTip("What one step on the time axis is; boxes keep their dates when you change it")
         self.unit_combo.activated.connect(self._unit_chosen)
         self.calendar_box = QCheckBox("from")
         self.calendar_box.setToolTip("Show calendar dates; time 1 is this date")
@@ -410,8 +410,11 @@ class TimelineView(QWidget):
     # --- time axis -------------------------------------------------------------------------
 
     def _unit_chosen(self, index: int) -> None:
-        self.timeline.unit = self.unit_combo.itemData(index)
-        self.show_current()
+        unit = self.unit_combo.itemData(index)
+        if unit == self.timeline.unit:
+            return
+        change_unit(self.timeline, unit)
+        self.show_current(fit=True)
         self.changed.emit()
 
     def _calendar_changed(self) -> None:

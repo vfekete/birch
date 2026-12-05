@@ -128,17 +128,21 @@ class TimelineNodeItem(QGraphicsObject):
         palette = palette_of(widget)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         color = seed_color(self.node.event_id or self.node.id)
+        text_color = QColor("white")
         if self.isSelected() or self.connect_target:
-            # a ring outside the box, so it shows whatever the box's colour
-            painter.setPen(QPen(palette.color(QPalette.ColorRole.Highlight), 3))
+            # filled with the highlight colour and ringed, so a selected box can't be missed
+            highlight = palette.color(QPalette.ColorRole.Highlight)
+            painter.setPen(QPen(highlight, 3))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRoundedRect(self.rect().adjusted(-4, -4, 4, 4), 9, 9)
+            color = highlight
+            text_color = palette.color(QPalette.ColorRole.HighlightedText)
         painter.setPen(QPen(color.darker(130), 1))
         painter.setBrush(color)
         painter.drawRoundedRect(self.rect(), 6, 6)
         if self.width < 24:
             return
-        painter.setPen(QColor("white"))
+        painter.setPen(text_color)
         font = painter.font()
         font.setBold(True)
         painter.setFont(font)
@@ -468,7 +472,7 @@ class TimelineGraph(QGraphicsView):
         item = self.items.get(node_id)
         if item is not None:
             item.setSelected(True)
-            self.ensureVisible(item, 40, 40)
+            self.ensureVisible(item, self.lane_label_width() + 40, 40)  # not under the lane names
 
     def _selection_changed(self) -> None:
         self.node_selected.emit(self.selected_node())

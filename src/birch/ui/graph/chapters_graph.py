@@ -36,6 +36,7 @@ from birch.model.story import Story
 from birch.model.timeline import Timeline
 from birch.ui.boards.entity_board import seed_color
 from birch.ui.graph.items import palette_of
+from birch.ui.theme import selected_fill
 from birch.ui.graph.time_axis import time_label
 
 BOX_WIDTH = 240
@@ -83,11 +84,14 @@ class Box(QGraphicsObject):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         rect = QRectF(0, 0, BOX_WIDTH, BOX_HEIGHT)
         highlighted = self.isSelected() or self.connect_target
-        if self.kind == EVENT:
+        if self.kind == EVENT and highlighted:
+            painter.setBrush(palette.color(QPalette.ColorRole.Highlight))
+            text_color = palette.color(QPalette.ColorRole.HighlightedText)
+        elif self.kind == EVENT:
             painter.setBrush(seed_color(self.color_seed))
             text_color = QColor("white")
         else:
-            painter.setBrush(palette.color(QPalette.ColorRole.Base))
+            painter.setBrush(selected_fill(palette) if highlighted else palette.color(QPalette.ColorRole.Base))
             text_color = MISSING_COLOR if self.kind == MISSING else palette.color(QPalette.ColorRole.Text)
         if highlighted:
             painter.setPen(QPen(palette.color(QPalette.ColorRole.Highlight), 3))

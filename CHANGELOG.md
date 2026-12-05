@@ -14,6 +14,14 @@ Follows [semantic versioning](https://semver.org).
     laid out again; the keys now wait and are typed as soon as it's done.
   - The Story check is now a tab beside the chapter list, so opening it no
     longer changes the width of the text (which re-wrapped everything).
+- Anything selected now gets a highlighted background, not just a border:
+  cards, characters in the relationships graph, timeline boxes (filled
+  with the highlight colour), chapters and events in the chapters graph,
+  and the labels of selected lines.
+- Timeline: changing “Time in” (days, years, …) keeps every box on its
+  date and converts the numbers. It used to reinterpret them, so day 109
+  (19 August 1893) became year 109 (2001). A selected box is scrolled
+  clear of the lane names.
 - README: what Birch does and how to try it with the Dracula story.
 - Packaging checked on a clean home folder.
 

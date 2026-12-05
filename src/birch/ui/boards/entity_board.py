@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from birch.model.story import Story
+from birch.ui.theme import selected_fill
 
 if TYPE_CHECKING:
     from birch.ui.boards.entity_form import EntityForm
@@ -96,7 +97,7 @@ class CardDelegate(QStyledItemDelegate):
         frame = QRectF(option.rect).adjusted(3, 3, -3, -3)
         border = palette.color(palette.ColorRole.Highlight) if selected else palette.color(palette.ColorRole.Mid)
         painter.setPen(QPen(border, 2.5 if selected else 1))
-        painter.setBrush(palette.color(palette.ColorRole.Base))
+        painter.setBrush(selected_fill(palette) if selected else palette.color(palette.ColorRole.Base))
         painter.drawRoundedRect(frame, 8, 8)
 
         inner = frame.toRect().adjusted(CARD_PADDING, CARD_PADDING, -CARD_PADDING, -CARD_PADDING)
