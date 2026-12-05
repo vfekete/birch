@@ -29,6 +29,7 @@ from birch.export.writers import check_writable
 from birch.ui.boards.characters_view import CharactersView
 from birch.ui.boards.events_board import EventsBoard
 from birch.ui.boards.inspirations_board import InspirationsBoard
+from birch.ui.boards.objects_board import ObjectsBoard
 from birch.ui.boards.places_board import PlacesBoard
 from birch.ui.boards.technology_board import TechnologyBoard
 from birch.ui.timeline_view import TimelineView
@@ -66,6 +67,7 @@ SECTIONS = (
     Section("characters", "Characters", "Who they are and how they relate to each other.", "0.7.0"),
     Section("places", "Places", "Descriptions and the little details of every location.", "0.8.0"),
     Section("technologies", "Technology", "Ideas for devices, machines and inventions, used or not.", "1.5.0"),
+    Section("objects", "Objects", "Special things — a sword, a pistol, a locket — used or not.", "1.6.0"),
     Section("events", "Events", "Ideas tied to 'some time during the story'.", "0.8.0"),
     Section("timeline", "Timeline", "What happens when and leads to what, in several variants.", "0.9.0"),
     Section("inspirations", "Inspirations", "Seemingly unrelated ideas to turn into story later.", "0.8.0"),
@@ -84,6 +86,8 @@ def section_status(key: str, story: Story) -> str:
         return plural(len(story.places), "place")
     if key == "technologies":
         return plural(len(story.technologies), "technology", "technologies")
+    if key == "objects":
+        return plural(len(story.objects), "object")
     if key == "events":
         timed = {node.event_id for timeline in story.timelines for node in timeline.nodes}
         on_timeline = sum(1 for event in story.events if event.id in timed)
@@ -236,6 +240,7 @@ class MainWindow(QMainWindow):
             self.chapters_view.notes_changed.connect(self._board_changed)
             return self.chapters_view
         board_types = {"characters": CharactersView, "places": PlacesBoard, "technologies": TechnologyBoard,
+                       "objects": ObjectsBoard,
                        "events": EventsBoard,
                        "inspirations": InspirationsBoard}
         if section.key in board_types:
@@ -506,7 +511,7 @@ class MainWindow(QMainWindow):
         self.read_only_label.setVisible(read_only)
         self.chapters_view.set_read_only(read_only)
         self.characters_view.set_read_only(read_only)
-        for key in ("places", "technologies", "events", "inspirations"):
+        for key in ("places", "technologies", "objects", "events", "inspirations"):
             self.boards[key].set_read_only(read_only)
         self.timeline_view.set_read_only(read_only)
 

@@ -1,8 +1,8 @@
 # Birch
 
 An editor that helps you catch and hold a story: the manuscript next to
-characters, places, technology, events, inspirations and timelines, all in
-one file.
+characters, places, technology, objects, events, inspirations and
+timelines, all in one file.
 
 ## What's inside
 
@@ -14,10 +14,11 @@ one file.
   default, other European and US book and paper sizes).
 - **Characters**: cards with a form, relationships, and a relationships
   graph.
-- **Places, Technology, Events, Inspirations**: boards of cards with
-  pictures and galleries (events: without). Technology holds ideas for
-  devices, machines and inventions, whether or not the story uses them.
-  Inspirations can be turned into a character, place, technology or event.
+- **Places, Technology, Objects, Events, Inspirations**: boards of cards
+  with pictures and galleries (events: without). Technology holds ideas
+  for devices, machines and inventions, Objects special things (a sword,
+  a pistol, a locket), whether or not the story uses them. Inspirations
+  can be turned into a character, place, technology, object or event.
 - **Timeline**: boxes placed in time on named lanes, “leads to” arrows,
   several variants to compare, and a chapters graph showing which chapter
   tells which event.

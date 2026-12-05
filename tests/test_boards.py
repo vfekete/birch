@@ -4,12 +4,14 @@ from PySide6.QtGui import QColor, QDesktopServices, QImage
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QMessageBox
 
-from birch.model import Character, Event, GalleryPicture, Inspiration, Note, Place, Technology, TimelineNode
+from birch.model import (Character, Event, GalleryPicture, Inspiration, Note, Place, StoryObject, Technology,
+                         TimelineNode)
 from birch.model.story import Story
 from birch.storage.birch_file import load_story, save_story
 from birch.ui.boards.events_board import SHOW_UNUSED, SHOW_USED, EventsBoard
 from birch.ui.boards.fields import parse_tags
 from birch.ui.boards.inspirations_board import InspirationsBoard, link_url
+from birch.ui.boards.objects_board import ObjectsBoard
 from birch.ui.boards.places_board import PlacesBoard
 from birch.ui.boards.technology_board import TechnologyBoard
 from birch.ui.main_window import MainWindow
@@ -125,44 +127,52 @@ def test_deleting_a_place_warns_about_links(qtbot, monkeypatch):
     assert story.characters[0].birthplace_id is None
 
 
-# --- technology ---------------------------------------------------------------------------
+# --- technology and objects --------------------------------------------------------------
 
-def test_technology_is_saved_with_its_gallery(tmp_path):
-    loom = Technology(name="Memory loom", description="Weaves what you forgot", picture="loom.png",
-                      gallery=[GalleryPicture(picture="loom-2.png", caption="Opened")])
-    note = Note(title="Here", technology_ids=[loom.id])
-    story = Story(technologies=[loom], notes=[note],
-                  pictures={"loom.png": b"a", "loom-2.png": b"b", "orphan.png": b"c"})
-    assert story.find(loom.id) == ("technologies", loom)
+IDEA_BOARDS = [(TechnologyBoard, Technology, "technologies", "technology_ids", "technology"),
+               (ObjectsBoard, StoryObject, "objects", "object_ids", "object")]
+
+
+@pytest.mark.parametrize("_board, entity_type, list_name, note_field, _noun", IDEA_BOARDS)
+def test_ideas_are_saved_with_their_gallery(tmp_path, _board, entity_type, list_name, note_field, _noun):
+    loom = entity_type(name="Memory loom", description="Weaves what you forgot", picture="loom.png",
+                       gallery=[GalleryPicture(picture="loom-2.png", caption="Opened")])
+    note = Note(title="Here", **{note_field: [loom.id]})
+    story = Story(notes=[note], pictures={"loom.png": b"a", "loom-2.png": b"b", "orphan.png": b"c"},
+                  **{list_name: [loom]})
+    assert story.find(loom.id) == (list_name, loom)
     assert note.links() == [loom.id]
     save_story(story, tmp_path / "s.birch")
     loaded = load_story(tmp_path / "s.birch")
-    assert loaded.technologies == [loom]
+    assert getattr(loaded, list_name) == [loom]
     assert loaded.pictures == {"loom.png": b"a", "loom-2.png": b"b"}
-    assert Story().technologies == []  # files from before 1.5 have none
+    assert getattr(Story(), list_name) == []  # older files have none
 
 
-def test_technology_board_edits_and_deletes(qtbot, monkeypatch):
-    loom = Technology(name="Memory loom", description="Weaves what you forgot")
-    note = Note(title="Here", technology_ids=[loom.id])
+@pytest.mark.parametrize("board_type, entity_type, list_name, note_field, noun", IDEA_BOARDS)
+def test_idea_board_edits_and_deletes(qtbot, monkeypatch, board_type, entity_type, list_name, note_field, noun):
+    loom = entity_type(name="Memory loom", description="Weaves what you forgot")
+    note = Note(title="Here", **{note_field: [loom.id]})
     idea = Inspiration(title="Looms", promoted_to=loom.id)
-    story = Story(technologies=[loom, Technology(name="Clock")], notes=[note], inspirations=[idea])
-    board = make_board(qtbot, TechnologyBoard, story)
+    story = Story(notes=[note], inspirations=[idea], **{list_name: [loom, entity_type(name="Clock")]})
+    board = make_board(qtbot, board_type, story)
     assert board.card(loom).subtitle == "1 note"
     assert board.card(loom).body == "Weaves what you forgot"
-    assert idea.id in board.technology_form.links_label.text()
-    QTest.keyClicks(board.technology_form.name_edit, "s")
+    assert idea.id in board.form_of_ideas.links_label.text()
+    QTest.keyClicks(board.form_of_ideas.name_edit, "s")
     assert loom.name == "Memory looms"
     assert board.card_list.item(0).text() == "Memory looms"
-    assert board.new_button.text() == "New technology"
+    assert board.new_button.text() == f"New {noun}"
+    board.new_button.click()
+    assert isinstance(getattr(story, list_name)[-1], entity_type)
     asked = []
     monkeypatch.setattr(QMessageBox, "question",
                         lambda _parent, _title, text, *_args: asked.append(text) or QMessageBox.StandardButton.Yes)
     board.card_list.setCurrentRow(0)
     board.delete_button.click()
     assert "1 note will no longer link to it" in asked[0]
-    assert [item.name for item in story.technologies] == ["Clock"]
-    assert note.technology_ids == [] and idea.promoted_to == ""
+    assert [item.name for item in getattr(story, list_name)] == ["Clock", ""]
+    assert getattr(note, note_field) == [] and idea.promoted_to == ""
 
 
 # --- events ------------------------------------------------------------------------------
@@ -250,6 +260,8 @@ def test_promote_inspiration_to_each_kind(qtbot, tmp_path):
     technology = board.promote("technology")
     assert story.technologies[-1] is technology and technology.name == "Rain"
     assert technology.description.startswith("Blurred") and technology.gallery == []
+    sword = board.promote("object")
+    assert story.objects[-1] is sword and isinstance(sword, StoryObject) and sword.name == "Rain"
     event = board.promote("event")
     assert story.events[-1] is event and event.title == "Rain"
     story.remove_character(character.id)
@@ -291,6 +303,10 @@ def test_links_and_promotion_open_other_boards(qtbot, window):
     assert window.section_stack.currentWidget() is window.boards["technologies"]
     assert window.boards["technologies"].current_entity is story.technologies[-1]
     assert window.context_label.text() == "1 technology"
+    window.show_section("inspirations")
+    window.boards["inspirations"].promote("object")
+    assert window.section_stack.currentWidget() is window.boards["objects"]
+    assert window.context_label.text() == "1 object"
 
 
 def test_boards_show_edits_made_on_other_boards(qtbot, window):

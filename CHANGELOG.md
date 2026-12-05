@@ -2,6 +2,16 @@
 
 Follows [semantic versioning](https://semver.org).
 
+## 1.6.0 — Objects
+- New section **Objects**, after Technology: special things — a sword,
+  a pistol, a locket — with a name, a description, a card picture and a
+  gallery. Nothing has to end up in the story.
+- Notes can link to objects (own heading in the Notes tab), an
+  inspiration can be turned into an object, the status bar counts them.
+- The inspiration form's “Turn into a new …” buttons sit in a grid: in
+  one row, five of them made the form wider than its panel.
+- Stored as `objects` in `entities.json`; older stories open with none.
+
 ## 1.5.0 — Technology
 - New section **Technology**, after Places: a board of ideas for devices,
   machines, methods and inventions. Each has a name, a description, a

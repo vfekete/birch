@@ -4,16 +4,18 @@ from __future__ import annotations
 
 from PySide6.QtCore import QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QPushButton, QWidget
 
-from birch.model.entities import Character, Event, GalleryPicture, Inspiration, Place, Technology
+from birch.model.entities import Character, Event, GalleryPicture, Inspiration, Place, StoryObject, Technology
 from birch.model.serialization import new_id
 from birch.ui.boards.entity_board import Card, EntityBoard
 from birch.ui.boards.entity_form import EntityForm
 from birch.ui.boards.fields import display_name
 from birch.ui.boards.places_board import link_label, links_html
 
-PROMOTION_KINDS = {"character": "characters", "place": "places", "technology": "technologies", "event": "events"}
+PROMOTE_COLUMNS = 3
+PROMOTION_KINDS = {"character": "characters", "place": "places", "technology": "technologies", "object": "objects",
+                   "event": "events"}
 
 
 def link_url(text: str) -> QUrl:
@@ -24,7 +26,7 @@ def link_url(text: str) -> QUrl:
 
 
 class InspirationForm(EntityForm):
-    promote_requested = Signal(str)  # "character", "place", "technology" or "event"
+    promote_requested = Signal(str)  # "character", "place", "technology", "object" or "event"
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__("inspiration", parent)
@@ -46,18 +48,18 @@ class InspirationForm(EntityForm):
         self.fields.addRow("Notes", self.notes_edit)
         self.add_gallery()
 
-        promote_row = QHBoxLayout()
-        promote_row.addWidget(QLabel("Turn into a"))
+        # A grid, not a row: five buttons side by side would make the form wider than its panel.
+        promote_grid = QGridLayout()
+        promote_grid.addWidget(QLabel("Turn into a new"), 0, 0, 1, PROMOTE_COLUMNS)
         self.promote_buttons: dict[str, QPushButton] = {}
-        for kind in PROMOTION_KINDS:
+        for index, kind in enumerate(PROMOTION_KINDS):
             button = QPushButton(kind)
             button.setToolTip(f"Make a new {kind} from this inspiration (it stays here too)")
             button.clicked.connect(lambda _checked=False, chosen=kind: self.promote_requested.emit(chosen))
-            promote_row.addWidget(button)
+            promote_grid.addWidget(button, 1 + index // PROMOTE_COLUMNS, index % PROMOTE_COLUMNS)
             self.promote_buttons[kind] = button
-        promote_row.addStretch()
         self.content_layout.addSpacing(8)
-        self.content_layout.addLayout(promote_row)
+        self.content_layout.addLayout(promote_grid)
         self.promoted_label = link_label()
         self.promoted_label.linkActivated.connect(self.open_requested)
         self.content_layout.addWidget(self.promoted_label)
@@ -117,7 +119,7 @@ class InspirationsBoard(EntityBoard):
                          *(f"#{tag}" for tag in inspiration.tags)))
 
     def promote(self, kind: str):
-        """Makes a character, place, technology or event from the selected inspiration and shows it."""
+        """Makes a character, place, technology, object or event from the selected inspiration and shows it."""
         inspiration: Inspiration = self.current_entity
         if inspiration is None:
             return None
@@ -128,6 +130,8 @@ class InspirationsBoard(EntityBoard):
             created = Place(name=inspiration.title, description=notes)
         elif kind == "technology":
             created = Technology(name=inspiration.title, description=notes)
+        elif kind == "object":
+            created = StoryObject(name=inspiration.title, description=notes)
         else:
             created = Event(title=inspiration.title, notes=notes)
         if hasattr(created, "picture") and inspiration.picture in self.story.pictures:
