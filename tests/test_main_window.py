@@ -29,7 +29,8 @@ def test_every_section_has_a_view(qtbot, settings):
     assert window.section_stack.widget(1) is window.characters_view
     assert window.section_stack.widget(3) is window.boards["technologies"]
     assert window.section_stack.widget(4) is window.boards["objects"]
-    assert window.section_stack.widget(6) is window.timeline_view
+    assert window.section_stack.widget(len(SECTIONS) - 1) is window.timeline_view
+    assert SECTIONS[-1].title == "Timeline" and SECTIONS[-2].title == "Inspirations"
     assert [section.title for section in SECTIONS][2:5] == ["Places", "Technology", "Objects"]
 
 
