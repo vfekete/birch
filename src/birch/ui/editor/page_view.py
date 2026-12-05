@@ -89,7 +89,9 @@ class PageView(QAbstractScrollArea):
         if not self.side_by_side:
             return 1
         width, _ = self.page_size_on_screen()
-        return max(1, int((self.viewport().width() - GAP) // (width + GAP)))
+        fitting = int((self.viewport().width() - GAP) // (width + GAP))
+        # Never more columns than pages: a short story's pages are centred, not left in the first slots.
+        return max(1, min(fitting, self.paginator.estimated_page_count()))
 
     def row_height(self) -> float:
         return self.page_size_on_screen()[1] + GAP

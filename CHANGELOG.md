@@ -2,6 +2,11 @@
 
 Follows [semantic versioning](https://semver.org).
 
+## 1.4.1 — Centred pages
+- Fixed: with “pages side by side” on a wide window, a story shorter than
+  a row of pages (a new one, for example) sat on the left instead of in
+  the middle. There are never more columns than pages now.
+
 ## 1.4.0 — Status bar
 - The status bar is split into sections and its first one follows what's
   on screen:
