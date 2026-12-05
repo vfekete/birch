@@ -326,20 +326,36 @@ class ManuscriptEditor(QTextEdit):
         if self.scroll_by_page and event.key() in (Qt.Key.Key_PageUp, Qt.Key.Key_PageDown):
             self._jump_page(event)
             return
-        super().keyPressEvent(event)
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            self._justify_new_paragraph()
-
-    def _justify_new_paragraph(self) -> None:
-        """Enter at the end of a heading gives normal text, which Qt makes of the heading's block
-        format, left alignment included; body text is justified (part of the same undo step)."""
-        cursor = self.textCursor()
-        block_format = cursor.blockFormat()
-        if block_format.headingLevel() or block_format.alignment() != Qt.AlignmentFlag.AlignLeft:
+        if (event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not self.isReadOnly()
+                and not event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier):
+            self.insert_paragraph()  # Shift+Enter (a line break inside the paragraph) stays Qt's
             return
-        cursor.joinPreviousEditBlock()
-        cursor.setBlockFormat(body_aligned(block_format))
+        super().keyPressEvent(event)
+
+    def insert_paragraph(self) -> None:
+        """Enter: always a new paragraph, in one undo step.
+
+        Qt 6.12's own Enter, on an empty paragraph with any block format of its own (margins,
+        indent, alignment — every paragraph loaded from HTML has margins), only clears that format,
+        so a second Enter was needed for each empty line. After a heading comes normal text, and
+        body text is justified rather than taking the heading's left alignment."""
+        cursor = self.textCursor()
+        cursor.beginEditBlock()
+        cursor.removeSelectedText()
+        block_format = cursor.blockFormat()
+        char_format = cursor.charFormat()
+        block_format.clearProperty(QTextFormat.Property.BlockTrailingHorizontalRulerWidth)
+        if block_format.headingLevel():
+            block_format.setHeadingLevel(0)
+            block_format.setTopMargin(0.0)
+            block_format.setBottomMargin(0.0)
+            char_format = heading_char_format(0)
+        if block_format.alignment() == Qt.AlignmentFlag.AlignLeft:
+            body_aligned(block_format)
+        cursor.insertBlock(block_format, char_format)
         cursor.endEditBlock()
+        self.setTextCursor(cursor)
+        self.ensureCursorVisible()
 
     def _jump_page(self, event: QKeyEvent) -> None:
         """Scrolls one page and keeps the cursor at the same spot on the screen."""

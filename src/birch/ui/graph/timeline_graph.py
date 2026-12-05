@@ -84,6 +84,10 @@ def free_lane(timeline: Timeline, node: TimelineNode, wanted: int) -> int:
     return lane
 
 
+def node_span(timeline: Timeline, node: TimelineNode) -> str:
+    return span_label(timeline, node.start, node.end) if node.timed else "No time"
+
+
 def node_title(story: Story, node: TimelineNode) -> str:
     event = story.event(node.event_id)
     return node.title.strip() or (event.title.strip() if event else "") or "Untitled"
@@ -99,7 +103,7 @@ class TimelineNodeItem(QGraphicsObject):
         self.setFlags(QGraphicsItem.GraphicsItemFlag.ItemIsMovable
                       | QGraphicsItem.GraphicsItemFlag.ItemIsSelectable
                       | QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges)
-        self.setCursor(Qt.CursorShape.SizeVerCursor)
+        self.setCursor(Qt.CursorShape.SizeAllCursor)
         self.setZValue(1)
         self.sync()
 
@@ -109,8 +113,9 @@ class TimelineNodeItem(QGraphicsObject):
         self.width = max((self.node.end - self.node.start) * self.graph.pixels_per_unit, NODE_MIN_WIDTH)
         self.setPos(self.graph.x_of(self.node.start), self.graph.y_of(self.node.lane))
         title = node_title(self.graph.story, self.node)
-        self.setToolTip(f"{title}\n{span_label(self.graph.timeline, self.node.start, self.node.end)}\n"
-                        "Drag up or down to change the lane · Shift+drag to another box: leads to")
+        self.setToolTip(f"{title}\n{node_span(self.graph.timeline, self.node)}\n"
+                        "Drag to move it (moved sideways, its time is cleared) · Shift+drag to another box: "
+                        "leads to · Delete removes it")
         self.update()
 
     def rect(self) -> QRectF:
@@ -137,7 +142,8 @@ class TimelineNodeItem(QGraphicsObject):
             painter.drawRoundedRect(self.rect().adjusted(-4, -4, 4, 4), 9, 9)
             color = highlight
             text_color = palette.color(QPalette.ColorRole.HighlightedText)
-        painter.setPen(QPen(color.darker(130), 1))
+        painter.setPen(QPen(color.darker(130), 1) if self.node.timed
+                       else QPen(palette.color(QPalette.ColorRole.Text), 1.5, Qt.PenStyle.DashLine))  # no time
         painter.setBrush(color)
         painter.drawRoundedRect(self.rect(), 6, 6)
         if self.width < 24:
@@ -154,14 +160,14 @@ class TimelineNodeItem(QGraphicsObject):
         font.setPointSizeF(font.pointSizeF() * 0.85)
         painter.setFont(font)
         small = QFontMetrics(font)
-        span = small.elidedText(span_label(self.graph.timeline, self.node.start, self.node.end),
+        span = small.elidedText(node_span(self.graph.timeline, self.node),
                                 Qt.TextElideMode.ElideRight, text_width)
         painter.drawText(QRectF(6, NODE_HEIGHT - small.height() - 5, text_width, small.height()),
                          Qt.AlignmentFlag.AlignLeft, span)
 
     def itemChange(self, change: QGraphicsItem.GraphicsItemChange, value):
         if change == QGraphicsItem.GraphicsItemChange.ItemPositionChange and not self.graph.syncing:
-            return QPointF(self.graph.x_of(self.node.start), max(value.y(), self.graph.y_of(0)))  # never in time
+            return QPointF(value.x(), max(value.y(), self.graph.y_of(0)))  # never over the time axis
         if change == QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged:
             self.graph.node_item_moved(self)
         return super().itemChange(change, value)
@@ -249,7 +255,8 @@ class TimelineEdgeItem(QGraphicsPathItem):
         self.update_path()
 
     def goes_back(self) -> bool:
-        return self.target.node.start < self.source.node.start
+        source, target = self.source.node, self.target.node
+        return source.timed and target.timed and target.start < source.start
 
     def label_text(self) -> str:
         return self.edge.label
@@ -339,7 +346,7 @@ class TimelineGraph(QGraphicsView):
         self._connect_source: TimelineNodeItem | None = None
         self._connect_line: QGraphicsLineItem | None = None
         self._connect_target: TimelineNodeItem | None = None
-        self._lane_before_drag: dict[str, int] = {}
+        self._before_drag: dict[str, tuple[float, float, int, bool]] = {}  # start, end, lane, timed
         self.lane_editor: QLineEdit | None = None
         self._edited_lane = -1
         self.setScene(QGraphicsScene(self))
@@ -395,7 +402,7 @@ class TimelineGraph(QGraphicsView):
     def rebuild(self) -> None:
         for edge_item in self.edge_items:
             edge_item.label.finish_editing(keep=True)
-        selected = self.selected_node()
+        selected = {node.id for node in self.selected_nodes()}
         self.syncing = True
         self.scene().blockSignals(True)
         self.scene().clear()
@@ -419,10 +426,12 @@ class TimelineGraph(QGraphicsView):
                 self.edge_items.append(edge_item)
         self.syncing = False
         self._update_scene_rect()
-        if selected is not None and selected.id in self.items:
-            self.items[selected.id].setSelected(True)
-        else:
-            self.node_selected.emit(None)
+        kept = [self.items[key] for key in selected if key in self.items]
+        self.scene().blockSignals(True)
+        for item in kept:
+            item.setSelected(True)
+        self.scene().blockSignals(False)
+        self.node_selected.emit(self.selected_node())
         self.rebuilt.emit()
 
     def node_key(self, node: TimelineNode) -> str:
@@ -466,11 +475,15 @@ class TimelineGraph(QGraphicsView):
         self._update_scene_rect()
         self.viewport().update()
 
+    def selected_nodes(self) -> list[TimelineNode]:
+        """The selected boxes, in the timeline's order."""
+        selected = {item.node.id for item in self.scene().selectedItems() if isinstance(item, TimelineNodeItem)}
+        return [node for node in self.timeline.nodes if node.id in selected]
+
     def selected_node(self) -> TimelineNode | None:
-        for item in self.scene().selectedItems():
-            if isinstance(item, TimelineNodeItem):
-                return item.node
-        return None
+        """The selected box when exactly one is selected (the form edits one box at a time)."""
+        nodes = self.selected_nodes()
+        return nodes[0] if len(nodes) == 1 else None
 
     def select_node(self, node_id: str | None) -> None:
         self.scene().clearSelection()
@@ -514,28 +527,52 @@ class TimelineGraph(QGraphicsView):
     def node_item_moved(self, item: TimelineNodeItem) -> None:
         if self.syncing:
             return
-        self._lane_before_drag.setdefault(item.node.id, item.node.lane)
+        node = item.node
+        self._before_drag.setdefault(node.id, (node.start, node.end, node.lane, node.timed))
         for edge_item in self.edge_items:
             if edge_item.source is item or edge_item.target is item:
                 edge_item.update_path()
 
     def node_item_released(self, item: TimelineNodeItem) -> None:
-        node = item.node
-        before = self._lane_before_drag.pop(node.id, node.lane)
-        wanted = self.lane_at(item.pos().y() + NODE_HEIGHT / 2)
-        if any(other is not node and other.lane == wanted and overlaps(node, other) for other in self.timeline.nodes):
-            self.message.emit("Another box is there at that time; this one stays on its lane.")
-            wanted = before
-        node.lane = wanted
-        self.sync_node(node)
-        if wanted != before:
+        """Boxes dropped (the dragged one and the selected ones that moved with it) settle on their lanes.
+
+        Moved sideways, a box stays where it was dropped but loses its time. If any of them would
+        cover another box, they all go back, so the group keeps its shape.
+        """
+        items = [item] + [other for other in self.scene().selectedItems()
+                          if isinstance(other, TimelineNodeItem) and other is not item]
+        before = {moved.node.id: self._before_drag.pop(moved.node.id, None) for moved in items}
+        before = {key: state for key, state in before.items() if state is not None}
+        moved_items = [moved for moved in items if moved.node.id in before]
+        for moved in moved_items:
+            node = moved.node
+            if abs(moved.pos().x() - self.x_of(node.start)) >= 1:
+                length = node.end - node.start
+                node.start = round(self.time_at(moved.pos().x()), 2)
+                node.end = node.start + length
+                node.timed = False
+            node.lane = self.lane_at(moved.pos().y() + NODE_HEIGHT / 2)
+        if any(other is not moved.node and other.lane == moved.node.lane and overlaps(moved.node, other)
+               for moved in moved_items for other in self.timeline.nodes):
+            many = len(moved_items) > 1
+            self.message.emit(f"Another box is there; {'these go' if many else 'this one goes'} back where "
+                              f"{'they were' if many else 'it was'}.")
+            for moved in moved_items:
+                node = moved.node
+                node.start, node.end, node.lane, node.timed = before[node.id]
+        for moved in moved_items:
+            self.sync_node(moved.node)
+        if any((moved.node.start, moved.node.end, moved.node.lane, moved.node.timed) != before[moved.node.id]
+               for moved in moved_items):
             self.changed.emit()
+            self.node_selected.emit(self.selected_node())  # the form shows the cleared time
 
     def set_span(self, node: TimelineNode, start: float, end: float) -> None:
         """Changes a box's time; it moves to a free lane if it would cover another box."""
         if self.read_only:
             return None
         node.start, node.end = start, max(end, start + 0.01)
+        node.timed = True
         lane = free_lane(self.timeline, node, node.lane)
         if lane != node.lane:
             node.lane = lane
@@ -544,11 +581,23 @@ class TimelineGraph(QGraphicsView):
         self.changed.emit()
 
     def delete_node(self, node: TimelineNode) -> None:
-        if self.read_only:
+        self.delete_nodes([node])
+
+    def delete_nodes(self, nodes: list[TimelineNode]) -> None:
+        if self.read_only or not nodes:
             return None
-        self.timeline.remove_node(node.id)
+        for node in nodes:
+            self.timeline.remove_node(node.id)
         self.rebuild()
         self.changed.emit()
+
+    def keyPressEvent(self, event) -> None:
+        nodes = self.selected_nodes()
+        if event.key() == Qt.Key.Key_Delete and nodes and not self.read_only:
+            self.delete_nodes(nodes)
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     # --- lanes ----------------------------------------------------------------------------
 
@@ -668,7 +717,7 @@ class TimelineGraph(QGraphicsView):
         self.timeline.edges.append(edge)
         self.rebuild()
         self.changed.emit()
-        if target.start < source.start:
+        if source.timed and target.timed and target.start < source.start:
             self.message.emit("Note: this arrow goes back in time (shown in red).")
         return edge
 
@@ -703,11 +752,14 @@ class TimelineGraph(QGraphicsView):
         others = sorted((other for other in self.timeline.nodes if other is not node), key=lambda other: other.start)
         leads_to.setEnabled(bool(others))
         for other in others:
-            action = leads_to.addAction(f"{node_title(self.story, other)} ({time_label(self.timeline, other.start)})")
+            when = time_label(self.timeline, other.start) if other.timed else "no time"
+            action = leads_to.addAction(f"{node_title(self.story, other)} ({when})")
             action.triggered.connect(lambda _checked=False, target=other: self.connect_nodes(node, target))
         menu.addSeparator()
-        delete = menu.addAction("Delete box")
-        delete.triggered.connect(lambda: self.delete_node(node))
+        selected = self.selected_nodes()
+        doomed = selected if node in selected else [node]  # right-click on a selected box: all of them
+        delete = menu.addAction("Delete box" if len(doomed) == 1 else f"Delete {len(doomed)} boxes")
+        delete.triggered.connect(lambda: self.delete_nodes(doomed))
         for action in (leads_to.menuAction(), delete):
             action.setEnabled(action.isEnabled() and not self.read_only)
         return menu

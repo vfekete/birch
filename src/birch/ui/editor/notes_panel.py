@@ -163,7 +163,7 @@ class NotesPanel(QWidget):
         self._filling = False
 
         self.filter_edit = QLineEdit()
-        self.filter_edit.setPlaceholderText("Filter notes…")
+        self.filter_edit.setPlaceholderText("Filter…")
         self.filter_edit.setClearButtonEnabled(True)
         self.filter_edit.textChanged.connect(self.apply_filter)
         self.list = NoteList()

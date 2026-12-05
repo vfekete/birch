@@ -162,7 +162,7 @@ def test_idea_board_edits_and_deletes(qtbot, monkeypatch, board_type, entity_typ
     QTest.keyClicks(board.form_of_ideas.name_edit, "s")
     assert loom.name == "Memory looms"
     assert board.card_list.item(0).text() == "Memory looms"
-    assert board.new_button.text() == f"New {noun}"
+    assert board.new_button.text() == "New"
     board.new_button.click()
     assert isinstance(getattr(story, list_name)[-1], entity_type)
     asked = []

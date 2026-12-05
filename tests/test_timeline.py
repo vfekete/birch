@@ -7,7 +7,7 @@ from birch.model import Character, Event, Place, Timeline, TimelineEdge, Timelin
 from birch.model.story import Story
 from birch.storage.birch_file import load_story, save_story
 from birch.ui.boards.events_board import EventsBoard
-from birch.ui.graph.chapters_graph import MISSING
+from birch.ui.graph.chapters_graph import MISSING, event_times
 from birch.ui.graph.time_axis import span_label, tick_step, time_label
 from birch.ui.graph.timeline_graph import LANE_HEIGHT, free_lane
 from birch.ui.main_window import MainWindow
@@ -105,23 +105,37 @@ def test_graph_draws_boxes_and_arrows(qtbot):
     assert item.width == 2 * graph.pixels_per_unit
 
 
-def test_boxes_move_only_between_lanes(qtbot):
+def test_boxes_move_freely_and_lose_their_time_sideways(qtbot, tmp_path):
     story, timeline, (first, second, third) = sample_story()
     view = make_view(qtbot, story)
     graph = view.graph
     changes = []
     graph.changed.connect(lambda: changes.append(1))
     item = graph.items[first.id]
-    item.setPos(QPointF(999, graph.y_of(3)))
-    assert item.pos().x() == graph.x_of(1)  # time never changes by dragging
+    item.setPos(QPointF(graph.x_of(1), graph.y_of(3)))  # straight down: the time stays
     graph.node_item_released(item)
-    assert first.lane == 3 and changes
+    assert first.lane == 3 and first.timed and (first.start, first.end) == (1, 3) and changes
 
-    item.setPos(QPointF(0, graph.y_of(2)))  # Storm is there at that time
+    graph.select_node(first.id)
+    item.setPos(QPointF(graph.x_of(20), graph.y_of(3)))  # sideways: stays there, time cleared
+    graph.node_item_released(item)
+    assert not first.timed and first.start == pytest.approx(20) and first.end - first.start == pytest.approx(2)
+    assert item.pos().x() == pytest.approx(graph.x_of(20))
+    assert view.form.start_spin.text().strip() == "" and "No time" in view.form.span_label.text()
+    assert first.event_id not in event_times(timeline)
+
+    path = tmp_path / "moved.birch"
+    save_story(story, path)
+    assert not load_story(path).timelines[0].nodes[0].timed
+
+    item.setPos(QPointF(graph.x_of(3), graph.y_of(2)))  # Storm (2-6) is there
     messages = []
     graph.message.connect(messages.append)
     graph.node_item_released(item)
-    assert first.lane == 3 and messages
+    assert messages and first.lane == 3 and first.start == pytest.approx(20) and not first.timed
+
+    view.form.end_spin.setValue(9)  # typing a time gives it one again, keeping its length
+    assert first.timed and (first.start, first.end) == (pytest.approx(7), 9)
 
 
 def test_adding_a_box_finds_a_free_lane(qtbot):
@@ -485,3 +499,51 @@ def test_timeline_buttons_that_cannot_act_are_off(qtbot):
     assert not view.zoom_in_button.isEnabled() and view.zoom_out_button.isEnabled()
     view.duplicate_variant()
     assert view.compare_combo.isEnabled()
+
+
+def test_delete_key_removes_the_selected_box(qtbot):
+    timeline = Timeline(nodes=[TimelineNode(title="Arrival", start=1, end=2), TimelineNode(title="Ball", start=3, end=4)])
+    view = make_view(qtbot, Story(timelines=[timeline]))
+    first = timeline.nodes[0]
+    view.graph.select_node(first.id)
+    view.graph.setFocus()
+    QTest.keyClick(view.graph, Qt.Key.Key_Delete)
+    assert [node.title for node in timeline.nodes] == ["Ball"]
+    QTest.keyClick(view.graph, Qt.Key.Key_Delete)  # nothing selected: nothing happens
+    assert len(timeline.nodes) == 1
+
+
+def test_selected_boxes_move_and_delete_together(qtbot):
+    story, timeline, (first, second, third) = sample_story()
+    view = make_view(qtbot, story)
+    graph = view.graph
+    graph.items[first.id].setSelected(True)
+    graph.items[second.id].setSelected(True)
+    assert view.form.entity is None and "2 boxes selected" in view.form.nothing_label.text()
+    for node in (first, second):  # what Qt does when one of two selected boxes is dragged
+        item = graph.items[node.id]
+        item.setPos(item.pos() + QPointF(graph.x_of(20) - graph.x_of(0), LANE_HEIGHT * 3 + 7))
+    graph.node_item_released(graph.items[first.id])
+    assert (first.lane, second.lane) == (3, 4)
+    for node in (first, second):
+        assert not node.timed
+        assert graph.items[node.id].pos().y() == graph.y_of(node.lane)  # both settle inside their lanes
+
+    graph.items[third.id].setSelected(True)
+    graph.setFocus()
+    QTest.keyClick(graph, Qt.Key.Key_Delete)
+    assert timeline.nodes == [] and timeline.edges == []
+    assert "Nothing selected" in view.form.nothing_label.text()
+
+
+def test_a_blocked_group_goes_back_together(qtbot):
+    story, timeline, (first, second, third) = sample_story()
+    view = make_view(qtbot, story)
+    graph = view.graph
+    for node in (first, second):
+        graph.items[node.id].setSelected(True)
+    for node in (first, second):  # one lane down: Letter (3-4) would land on Storm (2-6)
+        graph.items[node.id].setPos(graph.items[node.id].pos() + QPointF(0, LANE_HEIGHT))
+    graph.node_item_released(graph.items[first.id])
+    assert (first.lane, second.lane) == (0, 1)
+    assert graph.items[second.id].pos().y() == graph.y_of(1)
