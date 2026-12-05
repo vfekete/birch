@@ -272,8 +272,22 @@ class MainWindow(QMainWindow):
             widget.refresh()  # other boards may have added places or renamed characters
         # The manuscript's actions (Ctrl+B, Ctrl+V, …) mustn't act on a hidden editor.
         self.chapter_actions.setEnabled(self.section_stack.currentWidget() is self.chapters_view)
+        if widget is not self.chapters_view and hasattr(self, "zen_action"):
+            self.zen_action.setChecked(False)  # a board was asked for (a link, the timeline): show it whole
         if hasattr(self, "context_label"):  # the first section is shown while the window is built
             self._update_status()
+
+    def set_zen(self, zen: bool) -> None:
+        """Zen mode: the manuscript alone, without the section list, the chapter column and the minimap.
+        Menus, the editor's toolbar and the status bar stay."""
+        if zen:
+            self.show_section("chapters")
+        self.section_list.setVisible(not zen)
+        self.chapters_view.set_zen(zen)
+        self.zen_action.setChecked(zen)
+        if zen:
+            self.chapters_view.focus_text()
+            self.statusBar().showMessage("Zen mode: View → Zen mode or Ctrl+Alt+Z to leave", 4000)
 
     def show_section(self, key: str) -> None:
         self.section_list.setCurrentRow(next(index for index, item in enumerate(SECTIONS) if item.key == key))
@@ -345,6 +359,12 @@ class MainWindow(QMainWindow):
         for key in ("zoom_in", "zoom_out", "zoom_reset", None, "page_view", "story_check"):
             view_menu.addSeparator() if key is None else view_menu.addAction(actions[key])
         self.chapters_view.page_view_toggled.connect(self._set_page_view)
+        self.zen_action = QAction("&Zen mode", self, checkable=True)
+        self.zen_action.setShortcut("Ctrl+Alt+Z")
+        self.zen_action.setToolTip("Only the text, its toolbar, the menus and the status bar (Ctrl+Alt+Z)")
+        self.zen_action.toggled.connect(self.set_zen)
+        view_menu.addAction(self.zen_action)
+        self.chapters_view.zen_exit_requested.connect(lambda: self.zen_action.setChecked(False))
         view_menu.addSeparator()
         theme_menu = view_menu.addMenu("&Theme")
         self.theme_actions: dict[str, QAction] = {}

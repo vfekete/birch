@@ -26,6 +26,8 @@ timelines, all in one file.
 - **Story check** (Ctrl+Shift+K): who is mentioned where, who met whom
   when, who knows what, and warnings. Rule-based, nothing leaves the
   computer (only Translate sends the text you select, after asking).
+- **Zen mode** (View → Zen mode, Ctrl+Alt+Z): just the text, its toolbar,
+  the menus and the status bar.
 - **Status bar** that follows what's on screen: the chapter you're in and
   its words, the Story check's warnings, or how many characters, events,
   timeline boxes… a board holds.

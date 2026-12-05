@@ -93,3 +93,32 @@ def test_window_geometry_saved_on_close(qtbot, settings):
     window = make_window(qtbot, settings)
     window.close()
     assert settings.window_geometry()
+
+
+def test_zen_mode_keeps_only_menus_editor_and_status_bar(qtbot, settings):
+    window = make_window(qtbot, settings)
+    window.show_section("characters")
+    window.zen_action.trigger()
+    view = window.chapters_view
+    assert window.section_stack.currentWidget() is view
+    assert not window.section_list.isVisible()
+    assert not view.left_column.isVisible() and not view.minimap.isVisible()
+    assert view.toolbar.isVisible() and view.editor.isVisible()
+    assert window.menuBar().isVisible() and window.statusBar().isVisible()
+
+    window.zen_action.trigger()
+    assert window.section_list.isVisible() and view.left_column.isVisible() and view.minimap.isVisible()
+
+
+def test_zen_mode_steps_aside_for_search_story_check_and_boards(qtbot, settings):
+    window = make_window(qtbot, settings)
+    view = window.chapters_view
+    for leave in (lambda: view.actions["find"].trigger(),
+                  lambda: view.actions["story_check"].trigger(),
+                  lambda: window.show_section("places")):
+        window.zen_action.setChecked(True)
+        assert not view.left_column.isVisible()
+        leave()
+        assert not window.zen_action.isChecked()
+        assert window.section_list.isVisible()
+    assert not view.left_column.isHidden() and not view.minimap.isHidden()  # back once Chapters shows

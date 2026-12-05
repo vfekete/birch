@@ -67,6 +67,7 @@ class ChaptersView(QWidget):
     status_changed = Signal(str)  # what the window's status bar shows for this view (see status_text)
     open_requested = Signal(str)  # a character, place or event to show on its board
     notes_changed = Signal()  # a note was added, edited or deleted
+    zen_exit_requested = Signal()  # something must show in the left column, which Zen mode hides
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -112,6 +113,8 @@ class ChaptersView(QWidget):
         left.addWidget(self.left_tabs)
         left.addWidget(self.search_panel)
         left.setChildrenCollapsible(False)
+        self.left_column = left
+        self.zen = False  # see set_zen
 
         # The toolbar sits right above the text it works on; the left column's tabs start at the
         # top, level with the window's section list.
@@ -786,6 +789,7 @@ class ChaptersView(QWidget):
     # --- search -----------------------------------------------------------
 
     def open_search(self, replace: bool = False) -> None:
+        self._need_left_column()
         selected = self.editor.textCursor().selectedText()
         self.search_panel.open_panel(selected if " " not in selected else "", focus_replace=replace)
 
@@ -871,10 +875,12 @@ class ChaptersView(QWidget):
         found = None if self.read_only else self.note_range_at(position)
         if found is None:
             return
+        self._need_left_column()
         self.left_tabs.setCurrentWidget(self.notes_panel)
         self.notes_panel.add_note(*found)
 
     def open_note(self, note_id: str) -> None:
+        self._need_left_column()
         self.left_tabs.setCurrentWidget(self.notes_panel)
         self.notes_panel.select_note(note_id)
 
@@ -883,7 +889,22 @@ class ChaptersView(QWidget):
         if note_id is not None:
             self.notes_panel.select_note(note_id)
 
+    # --- Zen mode -----------------------------------------------------------
+
+    def set_zen(self, zen: bool) -> None:
+        """Zen mode: only the toolbar and the text; the left column and the minimap step aside."""
+        self.zen = zen
+        self.left_column.setVisible(not zen)
+        self.minimap.setVisible(not zen)
+
+    def _need_left_column(self) -> None:
+        """Search, notes and the Story check live in the left column: they bring it back."""
+        if self.zen:
+            self.zen_exit_requested.emit()
+
     def show_story_check(self, shown: bool) -> None:
+        if shown:
+            self._need_left_column()
         self.left_tabs.setCurrentWidget(self.story_check if shown else self.chapter_panel)
         if shown:
             self.story_check.set_chapter(self.chapter_index.index_at(self.editor.textCursor().position()))
