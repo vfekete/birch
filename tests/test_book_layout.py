@@ -13,7 +13,6 @@ from birch.export import export_manuscript
 from birch.export.prepare import export_document
 from birch.fonts import BOOK_FONT_FAMILY, font_files
 from birch.model.story import Story
-from birch.settings import KEY_FONT_FAMILY
 from birch.storage.birch_file import save_story
 from birch.ui.editor.manuscript_editor import DEFAULT_STYLE_SHEET, ManuscriptEditor
 from birch.ui.editor.ornaments import SCENE_BREAK_TEXT
@@ -38,8 +37,6 @@ def test_book_font_ships_with_birch_and_is_registered(bundled_fonts):
 
 
 def test_book_font_is_the_default(settings):
-    assert settings.editor_font.family() == BOOK_FONT_FAMILY
-    settings._store.setValue(KEY_FONT_FAMILY, "Serif")  # what 1.2 stored without the user choosing it
     assert settings.editor_font.family() == BOOK_FONT_FAMILY
     settings.editor_font = QFont("DejaVu Sans", 11)
     assert settings.editor_font.family() == "DejaVu Sans"

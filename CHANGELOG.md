@@ -2,6 +2,22 @@
 
 Follows [semantic versioning](https://semver.org).
 
+## 1.8.0 — Installs itself, versioned settings
+- The packaged binary installs itself for the current user on its first
+  start: it copies itself to `~/.local/bin/birch` and adds Birch to the
+  applications menu with its icon, and `.birch` files open in Birch (with
+  the Birch icon in the file manager). If the same or a newer version is
+  installed already, nothing is changed. No root needed; running from
+  source never installs anything. `birch --uninstall` removes it again
+  (settings and dictionaries stay); `BIRCH_NO_SYSTEM_INSTALL=1` runs a
+  binary without installing it.
+- Settings are versioned (`[meta] config_version`, `app_version`). The
+  first start of a newer Birch upgrades older settings once, after
+  saving a copy next to them (`birch.conf.v0.bak`). Settings written by a
+  newer Birch are left as they are. First step: the old `night_mode`
+  switch becomes the theme, and the unpicked pre-1.3 “Serif” font is
+  dropped (the book font is the default again).
+
 ## 1.7.1 — Board polish
 - The boards' add button says just **New**, the filter field just
   **Filter…** (the section already names what is there); an empty board
