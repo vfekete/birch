@@ -1,5 +1,5 @@
 """Birch: story-writing editor."""
 
-__version__ = "1.7.1"
+__version__ = "1.8.0"
 APP_NAME = "Birch"
 APP_AUTHOR = "Vladimir Fekete"

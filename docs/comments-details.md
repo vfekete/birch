@@ -355,3 +355,56 @@ So the segments set `border: 0 solid <colour>` and then widen the left side.
 The colour is mixed from the palette in Python (30 % text on the window
 colour) rather than `palette(mid)`, and re-set after every theme change,
 because style sheets don't follow palette changes on their own.
+
+## src/birch/system_install.py
+
+### [15] How the packaged binary installs itself
+Only the packaged binary installs (`__compiled__` is set by Nuitka);
+running from source, the tests and `BIRCH_NO_SYSTEM_INSTALL=1` never do.
+Everything goes under the user's home, following XDG: the binary to
+`~/.local/bin/birch`, `birch.desktop` to `$XDG_DATA_HOME/applications`,
+the 256 px icon as `apps/birch.png` and `mimetypes/application-x-birch.png`
+in `icons/hicolor`, and `mime/packages/birch.xml` (glob `*.birch`).
+- The installed version is the `X-AppVersion` key of the desktop entry,
+  counted only while the binary it starts exists. So a removed binary or
+  entry means "not installed" and the next start installs again; there's
+  no separate state file that could disagree with what is really there.
+- Installs when nothing is installed or the installed version is lower
+  (numeric compare, `1.10 > 1.9`). Equal or newer: nothing is written,
+  so starting an old binary from Downloads never downgrades the menu.
+- The running file is found through the onefile parent process
+  (`NUITKA_ONEFILE_PARENT` → `/proc/<pid>/exe`), because inside the app
+  `sys.executable` is the unpacked copy in a temporary folder.
+  `__compiled__.original_argv0` is the fallback.
+- Every file is written to a temporary name and renamed into place. A
+  running old Birch keeps its own (now unlinked) file, and an interrupted
+  copy never leaves a half binary behind. The desktop entry is written
+  last, because it is what marks the install complete.
+- `update-desktop-database`, `update-mime-database` and
+  `gtk-update-icon-cache` run detached (reaped by a thread), so the start
+  doesn't wait for them; if a tool is missing, its step is skipped — GNOME
+  also notices the new files on its own, just later.
+- Copying the ~50 MB binary takes about 15 ms (copy_file_range) and happens while the
+  splash is up, before Qt loads.
+
+## src/birch/config_upgrade.py
+
+### [16] Versioned settings and upgrade steps
+`meta/config_version` is the format of the settings file, an integer
+that grows only when a release needs a step. It's separate from the app
+version: most releases don't change the settings, and a step is tied to
+the format change, not to a release number. `meta/app_version` only
+records which Birch wrote the file last.
+- `MIGRATIONS[n-1]` turns format n-1 into n. Released steps never change;
+  new ones are appended, so `CONFIG_VERSION = len(MIGRATIONS)`.
+- A file without the key predates versioning and is format 0; an empty
+  store (first start ever) gets the current format with no step.
+- Before any step runs, the file is copied to `birch.conf.v<old>.bak`,
+  once per upgrade.
+- A format higher than this Birch knows came from a newer Birch: the file
+  is not touched at all (not even the version keys), so going back to an
+  older binary for a while doesn't break the newer one's settings.
+- Runs in `run_application`, after the organisation/application names
+  are set (they decide the file path) and before anything reads a
+  setting. Tests never call it on the real file; they pass their own
+  QSettings.

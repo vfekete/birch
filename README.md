@@ -42,7 +42,10 @@ To look around with a real book: `./run.sh tests/mock-data/dracula.birch`
 
 - Run: `./run.sh`
 - Preview the splash only: `./run-splash.sh` (click to close)
-- Build a single-file binary: `./build.sh` → `dist/birch-X.Y.Z`
+- Build a single-file binary: `./build.sh` → `dist/birch-X.Y.Z`. Started
+  once, the binary installs itself for the current user (`~/.local/bin/birch`,
+  applications menu, icon, `.birch` file type) unless the same or a newer
+  version is installed; `birch --uninstall` removes it again.
 - Tests: `uv run pytest`
 
 The book font, EB Garamond, ships in `assets/fonts/` (SIL Open Font

@@ -6,16 +6,17 @@ import argparse
 import signal
 import sys
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QSettings, QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 from birch import APP_NAME, __version__
+from birch.config_upgrade import upgrade_settings
 from birch.fonts import load_bundled_fonts
 from birch.qt_messages import install_message_filter
 from birch.resources import ICON_PATH
 from birch.settings import Settings
-from birch.splash_client import SplashClient
+from birch.splash_client import SplashClient, debug
 from birch.ui.main_window import MainWindow
 
 
@@ -35,6 +36,9 @@ def create_application(argv: list[str]) -> QApplication:
 
 def run_application(arguments: argparse.Namespace, splash: SplashClient) -> int:
     application = create_application(sys.argv)
+    upgrade = upgrade_settings(QSettings(), __version__)
+    if upgrade.upgraded:
+        debug(f"settings upgraded from format {upgrade.from_version} to {upgrade.to_version}, backup {upgrade.backup}")
     splash.stage("creating_window")
     window = MainWindow(Settings())
     window.show()
