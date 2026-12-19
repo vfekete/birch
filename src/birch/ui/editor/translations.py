@@ -10,13 +10,15 @@ from difflib import SequenceMatcher
 
 from PySide6.QtCore import QPointF, Qt, Signal
 from PySide6.QtGui import QTextCursor
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QStackedWidget, QToolButton, QVBoxLayout, QWidget
 
 from birch.services.translate import TRANSLATION_LANGUAGES
 from birch.ui.editor.chapter_index import ChapterIndex
 from birch.ui.editor.chapters import CHAPTER_HEADING_LEVEL, UNTITLED_CHAPTER
 from birch.ui.editor.loading import without_body_font
 from birch.ui.editor.manuscript_editor import ManuscriptEditor, apply_paragraph_level, heading_char_format
+from birch.ui.editor.page_view import PageView
+from birch.ui.editor.pages import page_geometry
 
 COUNTRY = {"en": "US", "uk": "UA", "cs": "CZ"}  # language code -> flag, where they differ (else the upper-cased code)
 
@@ -155,7 +157,24 @@ class TranslationPane(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         layout.addWidget(self.header)
-        layout.addWidget(self.editor)
+        self.page_view = PageView(self.editor, page_geometry(self.logicalDpiY()))
+        self.stack = QStackedWidget()  # the draft editor, or the page view (follows the original's)
+        self.stack.addWidget(self.editor)
+        self.stack.addWidget(self.page_view)
+        layout.addWidget(self.stack)
+
+    @property
+    def page_view_shown(self) -> bool:
+        return self.stack.currentWidget() is self.page_view
+
+    def top_position(self) -> int:
+        return self.page_view.first_visible_position() if self.page_view_shown else top_position(self.editor)
+
+    def scroll_to_position(self, position: int) -> None:
+        if self.page_view_shown:
+            self.page_view.scroll_to_position(position)
+        else:
+            scroll_to(self.editor, position)
 
     def has_content(self) -> bool:
         """Any text at all, the automatic `<<title>>` headings included."""

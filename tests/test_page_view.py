@@ -419,6 +419,17 @@ def test_view_menu_toggles_page_view(window, settings):
     assert not window.page_count_label.isVisible()
 
 
+def test_page_view_switches_every_translation(window):
+    view = window.chapters_view
+    view.primary_language = "en"
+    view.add_translation("de")
+    view.add_translation("fr")
+    for shown in (True, False, True):
+        view.actions["page_view"].setChecked(shown)
+        view.page_view_toggled.emit(shown)
+        assert all(pane.page_view_shown == shown for pane in view.panes)
+
+
 def test_settings_dialog_stores_page_options(settings, qtbot, window):
     dialog = SettingsDialog(settings)
     qtbot.addWidget(dialog)

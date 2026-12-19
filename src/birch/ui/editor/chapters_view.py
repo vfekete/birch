@@ -37,7 +37,7 @@ from birch.ui.editor.notes_panel import NotesPanel
 from birch.ui.editor.story_check import StoryCheckPanel
 from birch.ui.editor.translations import (
     LanguageHeader, TranslationPane, insert_placeholder_chapter, language_label, language_name, map_position,
-    rename_placeholder_chapter, scroll_to, title_changes, top_position,
+    rename_placeholder_chapter, title_changes,
 )
 from birch.services.dictionaries import language as dictionary_language
 from birch.services.translate import TRANSLATION_LANGUAGES
@@ -406,10 +406,31 @@ class ChaptersView(QWidget):
             self.page_view.inset = inset
             # A new device needs a fresh layout even at the same width.
             self.editor.set_reference_width(geometry.text_width + 2 * inset, force=True)
+            for pane in self.panes:
+                self._apply_pane_layout(pane)
         else:
             self.document.documentLayout().setPaintDevice(None)
             self._layout_device = None
             self.editor.set_reference_width(None)
+            for pane in self.panes:
+                self._apply_pane_layout(pane)
+
+    def _apply_pane_layout(self, pane: TranslationPane) -> None:
+        """A translation shows pages exactly when the original does, on the same page."""
+        document, shown = pane.editor.document(), self.page_view_shown
+        pane.page_view.paginator.set_enabled(shown)
+        pane.stack.setCurrentWidget(pane.page_view if shown else pane.editor)
+        if shown:
+            geometry = self.page_view.page_geometry
+            document.documentLayout().setPaintDevice(self._layout_device)
+            pane.page_view.page_geometry = geometry
+            pane.page_view.paginator.text_height = geometry.text_height
+            pane.page_view.inset = self.page_view.inset
+            pane.editor.set_reference_width(geometry.text_width + 2 * self.page_view.inset, force=True)
+        else:
+            document.documentLayout().setPaintDevice(None)
+            pane.editor.set_reference_width(None)
+        pane.page_view.paginator.reset()
 
     # --- zoom and layout ----------------------------------------------------
 
@@ -874,7 +895,7 @@ class ChaptersView(QWidget):
 
     def _focused_editor(self) -> ManuscriptEditor:
         focus = QApplication.focusWidget()
-        return next((pane.editor for pane in self.panes if pane.editor is focus), self.editor)
+        return next((pane.editor for pane in self.panes if focus in (pane.editor, pane.page_view)), self.editor)
 
     def _on_focused(self, method: str):
         return lambda *_: getattr(self._focused_editor(), method)()
@@ -948,12 +969,15 @@ class ChaptersView(QWidget):
         pane.set_read_only(self.read_only)
         pane.changed.connect(self.translations_changed)
         pane.remove_requested.connect(self._confirm_remove)
-        pane.editor.verticalScrollBar().valueChanged.connect(lambda _v, pane=pane: self._pane_scrolled(pane))
+        for bar in (pane.editor.verticalScrollBar(), pane.page_view.verticalScrollBar()):
+            bar.valueChanged.connect(lambda _v, pane=pane: self._pane_scrolled(pane))
+        pane.page_view.zoom_requested.connect(self.zoom_by)
         document = pane.editor.document()
         document.undoAvailable.connect(self._refresh_edit_actions)
         document.redoAvailable.connect(self._refresh_edit_actions)
         pane.editor.copyAvailable.connect(self._refresh_edit_actions)
         self.panes.append(pane)
+        self._apply_pane_layout(pane)
         self.text_split.addWidget(pane)
         self.text_split.setSizes([1000] * self.text_split.count())
         self._sync(self.first_visible_position(), self.chapter_index, None)
@@ -1001,7 +1025,7 @@ class ChaptersView(QWidget):
 
     def _pane_scrolled(self, pane: TranslationPane) -> None:
         if not self._syncing:
-            self._sync(top_position(pane.editor), pane.index, pane)
+            self._sync(pane.top_position(), pane.index, pane)
 
     def _sync(self, position: int, index, origin: TranslationPane | None) -> None:
         """Scrolls every other text to the same place of the same chapter."""
@@ -1011,7 +1035,7 @@ class ChaptersView(QWidget):
                 self.scroll_to_position(map_position(position, index, self.chapter_index))
             for pane in self.panes:
                 if pane is not origin:
-                    scroll_to(pane.editor, map_position(position, index, pane.index))
+                    pane.scroll_to_position(map_position(position, index, pane.index))
         finally:
             self._syncing = False
 
