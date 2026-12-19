@@ -7,7 +7,6 @@ from PySide6.QtGui import QAction, QKeyEvent, QKeySequence, QTextCursor, QTextDo
 from PySide6.QtWidgets import (
     QApplication,
     QInputDialog,
-    QLabel,
     QMessageBox,
     QTabWidget,
     QComboBox,
@@ -37,7 +36,8 @@ from birch.ui.editor.note_marks import NoteMarks
 from birch.ui.editor.notes_panel import NotesPanel
 from birch.ui.editor.story_check import StoryCheckPanel
 from birch.ui.editor.translations import (
-    TranslationPane, language_label, language_name, map_position, scroll_to, top_position,
+    LanguageHeader, TranslationPane, insert_placeholder_chapter, language_label, language_name, map_position,
+    rename_placeholder_chapter, scroll_to, title_changes, top_position,
 )
 from birch.services.dictionaries import language as dictionary_language
 from birch.services.translate import TRANSLATION_LANGUAGES
@@ -135,7 +135,17 @@ class ChaptersView(QWidget):
         text_row.setSpacing(2)
         self.text_split = QSplitter()  # the primary text, then one pane per translation
         self.text_split.setChildrenCollapsible(False)
-        self.text_split.addWidget(self.text_stack)
+        self.primary_header = LanguageHeader("", removable=False)  # shown once there are translations
+        self.primary_header.hide()
+        original = QWidget()
+        original_layout = QVBoxLayout(original)
+        original_layout.setContentsMargins(0, 0, 0, 0)
+        original_layout.setSpacing(0)
+        original_layout.addWidget(self.primary_header)
+        original_layout.addWidget(self.text_stack)
+        self.text_split.addWidget(original)
+        self._known_titles: list[str] = []  # the original's chapters as last seen (see _titles_changed)
+        self._loading = False
         text_row.addWidget(self.text_split)
         text_row.addWidget(self.minimap)
         editor_area = QWidget()
@@ -190,6 +200,7 @@ class ChaptersView(QWidget):
         self.editor.zoom_changed.connect(lambda percent: [pane.editor.set_zoom(percent) for pane in self.panes])
         self.editor.layout_changed.connect(lambda: [pane.editor.set_base_font(self.editor.base_font)
                                                     for pane in self.panes])
+        self.chapter_index.changed.connect(self._titles_changed)
         self.editor.verticalScrollBar().valueChanged.connect(self._primary_scrolled)
         self.page_view.verticalScrollBar().valueChanged.connect(self._primary_scrolled)
         QApplication.instance().focusChanged.connect(lambda *_: self._refresh_edit_actions())
@@ -324,10 +335,7 @@ class ChaptersView(QWidget):
         toolbar.addAction(self.actions["story_check"])
         toolbar.addSeparator()
         toolbar.addAction(self.actions["add_translation"])
-        self.actions["add_translation"].setIconText("🌐＋")
-        self.primary_flag = QLabel()  # tells which language the left text is, once there are translations
-        self._primary_flag_action = toolbar.addWidget(self.primary_flag)  # a toolbar shows or hides widgets by action
-        self._primary_flag_action.setVisible(False)
+        self.actions["add_translation"].setIconText("Translation")
         self.editor.zoom_changed.connect(
             lambda percent: self.actions["zoom_reset"].setText(f"{percent} %"))
         self.editor.zoom_changed.connect(self._update_zoom_actions)
@@ -576,6 +584,7 @@ class ChaptersView(QWidget):
         for task in (self._layout_task, self._rest_layout_task, self._word_count_task):
             if task is not None and task.running:
                 task.cancel()
+        self._loading = True  # translations must not mirror a whole story being loaded
         self.text_stack.setEnabled(False)
         self.minimap.setEnabled(False)
         self.word_count_changed.emit(-1)  # counting
@@ -586,6 +595,8 @@ class ChaptersView(QWidget):
         self.run_pending_layout()
 
         def finished(_result) -> None:
+            self._loading = False
+            self._known_titles = list(self.chapter_index.titles)
             self.document.clearUndoRedoStacks()
             cursor = self.editor.textCursor()
             cursor.setPosition(min(max(cursor_position, 0), self.document.characterCount() - 1))
@@ -600,6 +611,8 @@ class ChaptersView(QWidget):
                 on_finished()
 
         def cancelled() -> None:
+            self._loading = False
+            self._known_titles = list(self.chapter_index.titles)
             self.text_stack.setEnabled(True)
             self.minimap.setEnabled(True)
             self.chapter_index.paused = False
@@ -892,7 +905,9 @@ class ChaptersView(QWidget):
 
     def add_translation(self, code: str) -> None:
         if code and code not in self.translations() and code != self.primary_language:
-            self._add_pane(code, "")
+            pane = self._add_pane(code, "")
+            for number, title in enumerate(self.chapter_index.titles):
+                insert_placeholder_chapter(pane, number, title)
             self._update_primary_flag()
             self.translations_changed.emit()
 
@@ -926,7 +941,7 @@ class ChaptersView(QWidget):
         text, accepted = QInputDialog.getItem(self, title, label, labels, start, False)
         return codes[labels.index(text)] if accepted else None
 
-    def _add_pane(self, code: str, html: str) -> None:
+    def _add_pane(self, code: str, html: str) -> TranslationPane:
         pane = TranslationPane(code, html)
         pane.editor.set_base_font(self.editor.base_font)
         pane.editor.set_zoom(self.editor.zoom_percent)
@@ -942,6 +957,22 @@ class ChaptersView(QWidget):
         self.text_split.addWidget(pane)
         self.text_split.setSizes([1000] * self.text_split.count())
         self._sync(self.first_visible_position(), self.chapter_index, None)
+        return pane
+
+    def _titles_changed(self) -> None:
+        """A chapter written in the original appears in every translation as `<<title>>`, which follows
+        the title while it is typed."""
+        if self._loading:
+            return
+        old, self._known_titles = self._known_titles, list(self.chapter_index.titles)
+        if old == self._known_titles or self.read_only:
+            return
+        for kind, number, old_title, new_title in title_changes(old, self._known_titles):
+            for pane in self.panes:
+                if kind == "insert":
+                    insert_placeholder_chapter(pane, number, new_title)
+                else:
+                    rename_placeholder_chapter(pane, number, old_title, new_title)
 
     def _drop_pane(self, pane: TranslationPane) -> None:
         self.panes.remove(pane)
@@ -950,14 +981,19 @@ class ChaptersView(QWidget):
         self.focus_text()
 
     def _confirm_remove(self, code: str) -> None:
-        answer = QMessageBox.question(
-            self, "Remove translation", f"Remove the {language_name(code)} translation and its whole text?")
-        if answer == QMessageBox.StandardButton.Yes:
-            self.remove_translation(code)
+        pane = next((item for item in self.panes if item.code == code), None)
+        if pane is not None and pane.has_content():
+            answer = QMessageBox.question(
+                self, "Remove translation",
+                f"The {language_name(code)} translation has text in it, which will be lost.\n\nRemove it anyway?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        self.remove_translation(code)
 
     def _update_primary_flag(self) -> None:
-        self._primary_flag_action.setVisible(bool(self.panes))
-        self.primary_flag.setText(f" {language_label(self.primary_language)} ")
+        self.primary_header.setVisible(bool(self.panes))
+        self.primary_header.set_code(self.primary_language)
 
     def _primary_scrolled(self) -> None:
         if self.panes and not self._syncing:
