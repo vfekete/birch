@@ -36,6 +36,7 @@ class Story:
     timelines: list[Timeline] = field(default_factory=lambda: [Timeline()])
     document_settings: dict = field(default_factory=dict)
     pictures: dict[str, bytes] = field(default_factory=dict)  # file name -> image bytes
+    translations: dict[str, str] = field(default_factory=dict)  # language code -> manuscript HTML
 
     def character(self, character_id: str | None) -> Character | None:
         return next((item for item in self.characters if item.id == character_id), None)
