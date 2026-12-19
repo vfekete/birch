@@ -80,3 +80,12 @@ def test_scrolling_is_locked_by_chapter(qtbot):
 def pane_top(pane):
     from birch.ui.editor.translations import top_position
     return top_position(pane.editor)
+
+
+def test_cancelling_the_second_question_changes_nothing(qtbot, monkeypatch):
+    view = make_view(qtbot)
+    answers = iter(["🇸🇰 Slovak", None])  # original language, then cancel
+    monkeypatch.setattr("birch.ui.editor.chapters_view.QInputDialog.getItem",
+                        lambda *a, **k: (lambda text: (text or "", text is not None))(next(answers)))
+    view.ask_add_translation()
+    assert view.primary_language == "" and view.panes == []

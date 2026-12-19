@@ -904,20 +904,21 @@ class ChaptersView(QWidget):
             self.translations_changed.emit()
 
     def ask_add_translation(self) -> None:
-        if not self.primary_language:
+        """Nothing changes unless every question is answered."""
+        original = self.primary_language
+        if not original:
             guess = dictionary_language(self.spelling.code)
             codes = list(TRANSLATION_LANGUAGES)
             start = codes.index(guess.translation_code) if guess and guess.translation_code in codes else 0
-            choice = self._ask_language("Original language", "The manuscript is written in:", codes, start)
-            if choice is None:
+            original = self._ask_language("Original language", "The manuscript is written in:", codes, start)
+            if original is None:
                 return
-            self.primary_language = choice
-        used = {self.primary_language, *(pane.code for pane in self.panes)}
+        used = {original, *(pane.code for pane in self.panes)}
         codes = [code for code in TRANSLATION_LANGUAGES if code not in used]
         choice = self._ask_language("Add translation", "Translate the book into:", codes, 0)
         if choice is None:
-            self._update_primary_flag()
             return
+        self.primary_language = original
         self.add_translation(choice)
 
     def _ask_language(self, title: str, label: str, codes: list[str], start: int) -> str | None:
