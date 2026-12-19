@@ -6,7 +6,6 @@ inside the same chapter of the other text (map_position).
 
 from __future__ import annotations
 
-import re
 from difflib import SequenceMatcher
 
 from PySide6.QtCore import QPointF, Qt, Signal
@@ -45,9 +44,6 @@ def map_position(position: int, source: ChapterIndex, target: ChapterIndex) -> i
     start, end = source.ranges()[chapter]
     target_start, target_end = target_ranges[chapter]
     return target_start + int((position - start) / max(1, end - start) * (target_end - target_start))
-
-
-PLACEHOLDER = re.compile(r"^<<.*>>$")
 
 
 def placeholder(title: str) -> str:
@@ -162,14 +158,8 @@ class TranslationPane(QWidget):
         layout.addWidget(self.editor)
 
     def has_content(self) -> bool:
-        """Anything written besides the `<<title>>` chapter headings made automatically."""
-        block = self.editor.document().begin()
-        while block.isValid():
-            text = block.text().strip()
-            if text and not PLACEHOLDER.match(text):
-                return True
-            block = block.next()
-        return False
+        """Any text at all, the automatic `<<title>>` headings included."""
+        return bool(self.editor.toPlainText().strip())
 
     def set_read_only(self, read_only: bool) -> None:
         self.editor.setReadOnly(read_only)

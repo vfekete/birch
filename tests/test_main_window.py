@@ -139,3 +139,26 @@ def test_translations_are_saved_and_restored(qtbot, settings, tmp_path):
     assert [pane.code for pane in other.chapters_view.panes] == ["en"]
     assert other.chapters_view.panes[0].editor.toPlainText() == "Hello"
     assert not other.document.modified
+
+
+def test_reopened_translation_with_text_asks_before_removal(qtbot, settings, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    window = make_window(qtbot, settings)
+    view = window.chapters_view
+    view.primary_language = "sk"
+    view.editor.setHtml("<h1>Kapitola 1</h1><p>Text</p>")
+    view.add_translation("en")
+    cursor = view.panes[0].editor.textCursor()
+    cursor.movePosition(cursor.MoveOperation.End)
+    cursor.insertBlock()
+    cursor.insertText("Hello")
+    window.document.save(tmp_path / "book.birch")
+    other = make_window(qtbot, settings)
+    other.document.open(tmp_path / "book.birch")
+    qtbot.waitUntil(lambda: not other._loading_story, timeout=5000)
+    asked = []
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: asked.append(1) or QMessageBox.StandardButton.No)
+    pane = other.chapters_view.panes[0]
+    assert pane.has_content()
+    pane.header.remove_button.click()
+    assert asked and other.chapters_view.panes

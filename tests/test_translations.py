@@ -141,9 +141,22 @@ def test_translated_title_is_not_overwritten(qtbot):
 def test_removing_empty_translation_asks_nothing(qtbot):
     view = make_view(qtbot)
     view.primary_language = "sk"
+    view.editor.clear()
+    view.refresh_chapters()
     view.add_translation("en")
-    view.panes[0].header.remove_button.click()  # only <<marks>>: no question (dialogs fail the test)
+    view.panes[0].header.remove_button.click()  # nothing in it: no question (dialogs fail the test)
     assert view.panes == []
+
+
+def test_translation_with_only_marks_asks_too(qtbot, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    view = make_view(qtbot)
+    view.primary_language = "sk"
+    view.add_translation("en")
+    asked = []
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: asked.append(1) or QMessageBox.StandardButton.No)
+    view.panes[0].header.remove_button.click()
+    assert asked and view.panes
 
 
 def test_removing_written_translation_asks_first(qtbot, monkeypatch):
