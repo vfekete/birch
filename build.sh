@@ -19,6 +19,7 @@ ROOT="$(pwd)"
 ICON="$ROOT/src/birch/resources/icon.png"
 SPEC="src/pysidedeploy.spec"
 
+source ./scripts/ensure_uv.sh  # installs uv if it is missing
 ./scripts/generate_resources.sh
 if [ ! -s "$ICON" ]; then
     echo "Missing $ICON" >&2
