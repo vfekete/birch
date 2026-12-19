@@ -2,6 +2,16 @@
 
 Follows [semantic versioning](https://semver.org).
 
+## 1.9.0 — Translations
+- Chapters → toolbar button 🌐＋ adds a translation: another editor opens
+  to the right of the original, headed by its flag (the original's flag
+  shows in the toolbar). Add as many as you like; ✕ removes one.
+- Scrolling is locked by chapter: moving in any text puts the others at the
+  same relative place of the same chapter, whatever their lengths.
+- Only the manuscript is translated; characters, places, timelines and notes
+  stay shared. Stored as `translations/<code>.html` in the `.birch` file
+  (no format change; older files open as before).
+
 ## 1.8.0 — Installs itself, versioned settings
 - The packaged binary installs itself for the current user on its first
   start: it copies itself to `~/.local/bin/birch` and adds Birch to the

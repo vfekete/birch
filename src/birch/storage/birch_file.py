@@ -24,6 +24,7 @@ TIMELINES = "timelines.json"
 DOCUMENT_SETTINGS = "document_settings.json"
 REQUIRED_MEMBERS = (MANIFEST, MANUSCRIPT, ENTITIES, TIMELINES, DOCUMENT_SETTINGS)
 PICTURES_FOLDER = "pictures/"
+TRANSLATIONS_FOLDER = "translations/"  # translations/<language code>.html
 
 # Format upgrades: version N -> function turning N's members (name -> text) into N+1's.
 MIGRATIONS: dict[int, Callable[[dict[str, str]], dict[str, str]]] = {}
@@ -66,6 +67,8 @@ def save_story(story: Story, path: str | os.PathLike, created: str | None = None
                 with zipfile.ZipFile(handle, "w", zipfile.ZIP_DEFLATED) as archive:
                     for name, text in members.items():
                         archive.writestr(name, text.encode("utf-8"))
+                    for code, html in story.translations.items():
+                        archive.writestr(f"{TRANSLATIONS_FOLDER}{code}.html", html.encode("utf-8"))
                     for name, data in story.used_pictures().items():
                         # Images are compressed already.
                         archive.writestr(PICTURES_FOLDER + name, data, compress_type=zipfile.ZIP_STORED)
@@ -95,7 +98,10 @@ def read_members(path: Path) -> tuple[dict[str, str], list[str], dict[str, bytes
             missing = [name for name in REQUIRED_MEMBERS if name not in names]
             pictures = {name.removeprefix(PICTURES_FOLDER): archive.read(name)
                         for name in names if name.startswith(PICTURES_FOLDER) and name != PICTURES_FOLDER}
-            return {name: archive.read(name).decode("utf-8") for name in present}, missing, pictures
+            translations = sorted(name for name in names
+                                  if name.startswith(TRANSLATIONS_FOLDER) and name.endswith(".html"))
+            return {name: archive.read(name).decode("utf-8") for name in [*present, *translations]}, \
+                missing, pictures
     except FileNotFoundError as error:
         raise BirchFileError(f"{path.name} does not exist.") from error
     except zipfile.BadZipFile as error:
@@ -133,5 +139,7 @@ def load_story(path: str | os.PathLike) -> Story:
         story.document_settings = json.loads(members[DOCUMENT_SETTINGS])
     except (json.JSONDecodeError, TypeError, AttributeError) as error:
         raise BirchFileError(f"{path.name} has damaged story data.") from error
+    story.translations = {name.removeprefix(TRANSLATIONS_FOLDER).removesuffix(".html"): html
+                          for name, html in members.items() if name.startswith(TRANSLATIONS_FOLDER)}
     story.document_settings.setdefault("created", manifest.get("created"))
     return story

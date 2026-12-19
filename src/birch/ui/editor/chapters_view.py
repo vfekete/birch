@@ -6,6 +6,9 @@ from PySide6.QtCore import QLocale, QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QKeyEvent, QKeySequence, QTextCursor, QTextDocument
 from PySide6.QtWidgets import (
     QApplication,
+    QInputDialog,
+    QLabel,
+    QMessageBox,
     QTabWidget,
     QComboBox,
     QHBoxLayout,
@@ -33,6 +36,11 @@ from birch.ui.editor.search_panel import SearchPanel
 from birch.ui.editor.note_marks import NoteMarks
 from birch.ui.editor.notes_panel import NotesPanel
 from birch.ui.editor.story_check import StoryCheckPanel
+from birch.ui.editor.translations import (
+    TranslationPane, language_label, language_name, map_position, scroll_to, top_position,
+)
+from birch.services.dictionaries import language as dictionary_language
+from birch.services.translate import TRANSLATION_LANGUAGES
 from birch.ui.editor.spelling import Spelling
 from birch.ui.tasks import Steps, Task, run_with_waiter
 
@@ -68,12 +76,16 @@ class ChaptersView(QWidget):
     open_requested = Signal(str)  # a character, place or event to show on its board
     notes_changed = Signal()  # a note was added, edited or deleted
     zen_exit_requested = Signal()  # something must show in the left column, which Zen mode hides
+    translations_changed = Signal()  # a translation was added, removed or edited
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.read_only = False  # see set_read_only
         self.editor = ManuscriptEditor()
         self.document = self.editor.document()
+        self.primary_language = ""  # code of the language the manuscript is written in ("" until asked)
+        self.panes: list[TranslationPane] = []
+        self._syncing = False
         self.delimiter_style = DEFAULT_DELIMITER_STYLE
         self.chapter_index = ChapterIndex(self.document, self)
         self.chapter_counts: list[int] = []  # words before chapter 1, then per chapter
@@ -121,7 +133,10 @@ class ChaptersView(QWidget):
         text_row = QHBoxLayout()
         text_row.setContentsMargins(0, 0, 0, 0)
         text_row.setSpacing(2)
-        text_row.addWidget(self.text_stack)
+        self.text_split = QSplitter()  # the primary text, then one pane per translation
+        self.text_split.setChildrenCollapsible(False)
+        self.text_split.addWidget(self.text_stack)
+        text_row.addWidget(self.text_split)
         text_row.addWidget(self.minimap)
         editor_area = QWidget()
         editor_layout = QVBoxLayout(editor_area)
@@ -172,6 +187,12 @@ class ChaptersView(QWidget):
         self.editor.copyAvailable.connect(self.actions["translate"].setEnabled)
         self.editor.layout_about_to_change.connect(self._layout_about_to_change)
         self.editor.layout_changed.connect(self._layout_changed)
+        self.editor.zoom_changed.connect(lambda percent: [pane.editor.set_zoom(percent) for pane in self.panes])
+        self.editor.layout_changed.connect(lambda: [pane.editor.set_base_font(self.editor.base_font)
+                                                    for pane in self.panes])
+        self.editor.verticalScrollBar().valueChanged.connect(self._primary_scrolled)
+        self.page_view.verticalScrollBar().valueChanged.connect(self._primary_scrolled)
+        QApplication.instance().focusChanged.connect(lambda *_: self._refresh_edit_actions())
         self.page_view.paginator.changed.connect(self._pages_changed)
         self.document.undoAvailable.connect(self.actions["undo"].setEnabled)
         self.document.redoAvailable.connect(self.actions["redo"].setEnabled)
@@ -228,23 +249,25 @@ class ChaptersView(QWidget):
     def _create_actions(self) -> None:
         editor = self.editor
         keys = QKeySequence.StandardKey
-        self._action("undo", "&Undo", editor.undo, keys.Undo).setEnabled(False)
-        self._action("redo", "&Redo", editor.redo, keys.Redo).setEnabled(False)
-        self._action("cut", "Cu&t", editor.cut, keys.Cut).setEnabled(False)
-        self._action("copy", "&Copy", editor.copy, keys.Copy).setEnabled(False)
-        self._action("paste", "&Paste", editor.paste, keys.Paste)
-        self._action("duplicate", "D&uplicate", editor.duplicate, "Ctrl+D",
+        self._action("undo", "&Undo", self._on_focused("undo"), keys.Undo).setEnabled(False)
+        self._action("redo", "&Redo", self._on_focused("redo"), keys.Redo).setEnabled(False)
+        self._action("cut", "Cu&t", self._on_focused("cut"), keys.Cut).setEnabled(False)
+        self._action("copy", "&Copy", self._on_focused("copy"), keys.Copy).setEnabled(False)
+        self._action("paste", "&Paste", self._on_focused("paste"), keys.Paste)
+        self._action("duplicate", "D&uplicate", self._on_focused("duplicate"), "Ctrl+D",
                      tooltip="Duplicate the selection or the current paragraph")
-        self._action("delete", "&Delete", editor.delete_selection)
-        self._action("select_all", "Select &All", editor.selectAll, keys.SelectAll)
+        self._action("delete", "&Delete", self._on_focused("delete_selection"))
+        self._action("select_all", "Select &All", self._on_focused("selectAll"), keys.SelectAll)
         self._action("find", "&Find…", lambda: self.open_search(), keys.Find)
         self._action("replace", "&Replace…", lambda: self.open_search(replace=True), "Ctrl+H")
-        self._action("bold", "&Bold", editor.toggle_bold, keys.Bold, checkable=True)
-        self._action("italic", "&Italic", editor.toggle_italic, keys.Italic, checkable=True)
-        self._action("underline", "&Underline", editor.toggle_underline, keys.Underline, checkable=True)
+        self._action("bold", "&Bold", self._on_focused("toggle_bold"), keys.Bold, checkable=True)
+        self._action("italic", "&Italic", self._on_focused("toggle_italic"), keys.Italic, checkable=True)
+        self._action("underline", "&Underline", self._on_focused("toggle_underline"), keys.Underline, checkable=True)
         for text, level in PARAGRAPH_STYLES:
             self._action(f"style_{level}", text, lambda _c=False, lv=level: self.set_paragraph_level(lv),
                          f"Ctrl+Alt+{level}")
+        self._action("add_translation", "Add &translation…", self.ask_add_translation,
+                     tooltip="Write this book in another language beside the original")
         self._action("new_chapter", "New &chapter", self.new_chapter, "Ctrl+Shift+Return")
         self._action("scene_break", "Scene &break", self.insert_scene_break, "Ctrl+Alt+Return")
         self._action("zoom_in", "Zoom &in", lambda: self.zoom_by(1), keys.ZoomIn)
@@ -299,6 +322,12 @@ class ChaptersView(QWidget):
         toolbar.addAction(self.actions["page_view"])
         toolbar.addSeparator()
         toolbar.addAction(self.actions["story_check"])
+        toolbar.addSeparator()
+        toolbar.addAction(self.actions["add_translation"])
+        self.actions["add_translation"].setIconText("🌐＋")
+        self.primary_flag = QLabel()  # tells which language the left text is, once there are translations
+        self._primary_flag_action = toolbar.addWidget(self.primary_flag)  # a toolbar shows or hides widgets by action
+        self._primary_flag_action.setVisible(False)
         self.editor.zoom_changed.connect(
             lambda percent: self.actions["zoom_reset"].setText(f"{percent} %"))
         self.editor.zoom_changed.connect(self._update_zoom_actions)
@@ -796,7 +825,7 @@ class ChaptersView(QWidget):
     # --- read-only ------------------------------------------------------------
 
     EDITING_ACTIONS = ("undo", "redo", "cut", "paste", "duplicate", "delete", "replace", "bold", "italic",
-                       "underline", "style_0", "style_1", "style_2", "style_3", "new_chapter", "scene_break",
+                       "underline", "add_translation", "style_0", "style_1", "style_2", "style_3", "new_chapter", "scene_break",
                        "add_note")
 
     def set_read_only(self, read_only: bool) -> None:
@@ -822,9 +851,132 @@ class ChaptersView(QWidget):
             else:
                 action.setEnabled(True)
         self.style_combo.setEnabled(not read_only)
+        for pane in self.panes:
+            pane.set_read_only(read_only)
         self.chapter_panel.set_read_only(read_only)
         self.search_panel.set_read_only(read_only)
         self.notes_panel.set_read_only(read_only)
+
+    # --- translations ------------------------------------------------------------
+
+    def _focused_editor(self) -> ManuscriptEditor:
+        focus = QApplication.focusWidget()
+        return next((pane.editor for pane in self.panes if pane.editor is focus), self.editor)
+
+    def _on_focused(self, method: str):
+        return lambda *_: getattr(self._focused_editor(), method)()
+
+    def _refresh_edit_actions(self, *_args) -> None:
+        """Undo, redo, cut and copy follow the text being edited; the primary's own signals keep them
+        right while it has focus."""
+        editor = self._focused_editor()
+        if editor is self.editor or not self.panes:
+            return
+        editable = not self.read_only
+        self.actions["undo"].setEnabled(editable and editor.document().isUndoAvailable())
+        self.actions["redo"].setEnabled(editable and editor.document().isRedoAvailable())
+        self.actions["cut"].setEnabled(editable and editor.textCursor().hasSelection())
+        self.actions["copy"].setEnabled(editor.textCursor().hasSelection())
+
+    def translations(self) -> dict[str, str]:
+        return {pane.code: pane.editor.toHtml() for pane in self.panes}
+
+    def set_translations(self, primary_language: str, html_by_code: dict[str, str]) -> None:
+        """Shows exactly these translations (a story was loaded)."""
+        for pane in list(self.panes):
+            self._drop_pane(pane)
+        self.primary_language = primary_language if html_by_code else ""
+        for code, html in html_by_code.items():
+            self._add_pane(code, html)
+        self._update_primary_flag()
+
+    def add_translation(self, code: str) -> None:
+        if code and code not in self.translations() and code != self.primary_language:
+            self._add_pane(code, "")
+            self._update_primary_flag()
+            self.translations_changed.emit()
+
+    def remove_translation(self, code: str) -> None:
+        pane = next((item for item in self.panes if item.code == code), None)
+        if pane is not None:
+            self._drop_pane(pane)
+            self._update_primary_flag()
+            self.translations_changed.emit()
+
+    def ask_add_translation(self) -> None:
+        if not self.primary_language:
+            guess = dictionary_language(self.spelling.code)
+            codes = list(TRANSLATION_LANGUAGES)
+            start = codes.index(guess.translation_code) if guess and guess.translation_code in codes else 0
+            choice = self._ask_language("Original language", "The manuscript is written in:", codes, start)
+            if choice is None:
+                return
+            self.primary_language = choice
+        used = {self.primary_language, *(pane.code for pane in self.panes)}
+        codes = [code for code in TRANSLATION_LANGUAGES if code not in used]
+        choice = self._ask_language("Add translation", "Translate the book into:", codes, 0)
+        if choice is None:
+            self._update_primary_flag()
+            return
+        self.add_translation(choice)
+
+    def _ask_language(self, title: str, label: str, codes: list[str], start: int) -> str | None:
+        labels = [language_label(code) for code in codes]
+        text, accepted = QInputDialog.getItem(self, title, label, labels, start, False)
+        return codes[labels.index(text)] if accepted else None
+
+    def _add_pane(self, code: str, html: str) -> None:
+        pane = TranslationPane(code, html)
+        pane.editor.set_base_font(self.editor.base_font)
+        pane.editor.set_zoom(self.editor.zoom_percent)
+        pane.set_read_only(self.read_only)
+        pane.changed.connect(self.translations_changed)
+        pane.remove_requested.connect(self._confirm_remove)
+        pane.editor.verticalScrollBar().valueChanged.connect(lambda _v, pane=pane: self._pane_scrolled(pane))
+        document = pane.editor.document()
+        document.undoAvailable.connect(self._refresh_edit_actions)
+        document.redoAvailable.connect(self._refresh_edit_actions)
+        pane.editor.copyAvailable.connect(self._refresh_edit_actions)
+        self.panes.append(pane)
+        self.text_split.addWidget(pane)
+        self.text_split.setSizes([1000] * self.text_split.count())
+        self._sync(self.first_visible_position(), self.chapter_index, None)
+
+    def _drop_pane(self, pane: TranslationPane) -> None:
+        self.panes.remove(pane)
+        pane.setParent(None)
+        pane.deleteLater()
+        self.focus_text()
+
+    def _confirm_remove(self, code: str) -> None:
+        answer = QMessageBox.question(
+            self, "Remove translation", f"Remove the {language_name(code)} translation and its whole text?")
+        if answer == QMessageBox.StandardButton.Yes:
+            self.remove_translation(code)
+
+    def _update_primary_flag(self) -> None:
+        self._primary_flag_action.setVisible(bool(self.panes))
+        self.primary_flag.setText(f" {language_label(self.primary_language)} ")
+
+    def _primary_scrolled(self) -> None:
+        if self.panes and not self._syncing:
+            self._sync(self.first_visible_position(), self.chapter_index, None)
+
+    def _pane_scrolled(self, pane: TranslationPane) -> None:
+        if not self._syncing:
+            self._sync(top_position(pane.editor), pane.index, pane)
+
+    def _sync(self, position: int, index, origin: TranslationPane | None) -> None:
+        """Scrolls every other text to the same place of the same chapter."""
+        self._syncing = True
+        try:
+            if origin is not None:
+                self.scroll_to_position(map_position(position, index, self.chapter_index))
+            for pane in self.panes:
+                if pane is not origin:
+                    scroll_to(pane.editor, map_position(position, index, pane.index))
+        finally:
+            self._syncing = False
 
     # --- notes ----------------------------------------------------------------
 

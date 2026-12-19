@@ -52,6 +52,7 @@ FILE_FILTER = f"Birch stories (*{FILE_EXTENSION})"
 CURSOR_SETTING = "cursor_position"
 ZOOM_SETTING = "zoom"
 SPELLING_SETTING = "spelling_language"
+PRIMARY_LANGUAGE_SETTING = "primary_language"
 
 
 @dataclass(frozen=True)
@@ -238,6 +239,7 @@ class MainWindow(QMainWindow):
             self.chapters_view.message.connect(lambda text: self.statusBar().showMessage(text, 4000))
             self.chapters_view.open_requested.connect(self.open_entity)
             self.chapters_view.notes_changed.connect(self._board_changed)
+            self.chapters_view.translations_changed.connect(self._translations_changed)
             return self.chapters_view
         board_types = {"characters": CharactersView, "places": PlacesBoard, "technologies": TechnologyBoard,
                        "objects": ObjectsBoard,
@@ -446,6 +448,10 @@ class MainWindow(QMainWindow):
         self.chapters_view.story_check.mark_outdated()
         self._update_status()
 
+    def _translations_changed(self) -> None:
+        if not self._loading_story:
+            self.document.set_modified(True)
+
     def _editor_modification_changed(self, modified: bool) -> None:
         if modified and not self._loading_story:
             self.document.set_modified(True)
@@ -473,6 +479,9 @@ class MainWindow(QMainWindow):
 
     def _story_loaded(self) -> None:
         self.chapters_view.notes_panel.set_story(self.document.story)  # positions need the loaded text
+        language = self.document.story.document_settings.get(PRIMARY_LANGUAGE_SETTING, "")
+        self.chapters_view.set_translations(language if isinstance(language, str) else "",
+                                            self.document.story.translations)
         code = self.document.story.document_settings.get(SPELLING_SETTING, self.settings.spelling_language)
         self.chapters_view.spelling.set_language(code if isinstance(code, str) else "")
         self.manuscript_editor.document().setModified(False)
@@ -506,6 +515,8 @@ class MainWindow(QMainWindow):
         story.document_settings[CURSOR_SETTING] = self.manuscript_editor.textCursor().position()
         story.document_settings[ZOOM_SETTING] = self.manuscript_editor.zoom_percent
         story.document_settings[SPELLING_SETTING] = self.chapters_view.spelling.code
+        story.translations = self.chapters_view.translations()
+        story.document_settings[PRIMARY_LANGUAGE_SETTING] = self.chapters_view.primary_language
 
     def _update_title(self) -> None:
         read_only = self.document.read_only

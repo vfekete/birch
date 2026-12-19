@@ -122,3 +122,20 @@ def test_zen_mode_steps_aside_for_search_story_check_and_boards(qtbot, settings)
         assert not window.zen_action.isChecked()
         assert window.section_list.isVisible()
     assert not view.left_column.isHidden() and not view.minimap.isHidden()  # back once Chapters shows
+
+
+def test_translations_are_saved_and_restored(qtbot, settings, tmp_path):
+    window = make_window(qtbot, settings)
+    view = window.chapters_view
+    view.primary_language = "sk"
+    view.add_translation("en")
+    view.panes[0].editor.setPlainText("Hello")
+    assert window.document.modified
+    window.document.save(tmp_path / "book.birch")
+    other = make_window(qtbot, settings)
+    other.document.open(tmp_path / "book.birch")
+    qtbot.waitUntil(lambda: not other._loading_story, timeout=5000)
+    assert other.chapters_view.primary_language == "sk"
+    assert [pane.code for pane in other.chapters_view.panes] == ["en"]
+    assert other.chapters_view.panes[0].editor.toPlainText() == "Hello"
+    assert not other.document.modified
