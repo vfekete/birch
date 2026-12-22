@@ -28,6 +28,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QAbstractScrollArea, QApplication, QWidget
 
+from birch.ui.tooltips import describe_standard_menu
 from birch.ui.editor.manuscript_editor import ManuscriptEditor, WheelNotches
 from birch.ui.editor.pages import PageGeometry, Paginator, desk_color, paint_delimiters, paint_page
 from birch.ui.editor.note_marks import is_dark_palette, paint_note_marks
@@ -431,7 +432,7 @@ class PageView(QAbstractScrollArea):
         if self.editor.context_menu_hook is not None:
             self.editor.context_menu_hook(position, event.globalPos())
             return
-        menu = self.editor.createStandardContextMenu()
+        menu = describe_standard_menu(self.editor.createStandardContextMenu())
         menu.exec(event.globalPos())
         menu.deleteLater()
 

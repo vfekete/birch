@@ -26,6 +26,7 @@ def board(qtbot):
     board.resize(1100, 800)
     board.show()
     board.set_story(Story(characters=[Character(name="Anna")]))
+    board.card_list.setCurrentRow(0)  # as a click on the card: the details show
     return board
 
 
@@ -124,11 +125,13 @@ def test_places_and_inspirations_have_galleries_and_promotion_copies_it(qtbot, t
     places = PlacesBoard()
     qtbot.addWidget(places)
     places.set_story(Story(places=[Place(name="Café")]))
+    places.card_list.setCurrentRow(0)
     assert places.place_form.gallery.add_files([image(tmp_path / "c.png")]) == 1
     story = Story(inspirations=[Inspiration(title="Rain")])
     inspirations = InspirationsBoard()
     qtbot.addWidget(inspirations)
     inspirations.set_story(story)
+    inspirations.card_list.setCurrentRow(0)
     inspirations.inspiration_form.gallery.add_files([image(tmp_path / "r.png")])
     inspirations.inspiration_form.gallery.caption_edit.textEdited.emit("tram")
     story.inspirations[0].gallery[0].caption = "tram"

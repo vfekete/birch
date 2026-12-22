@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from birch.ui.tooltips import esc, kbd, tip, warning
 from birch.ui.theme import selected_fill
 
 ARROW_SIZE = 10
@@ -51,7 +52,10 @@ class EdgeLabel(QGraphicsTextItem):
         text = self.edge.label_text() or self.edge.empty_label
         self.setPlainText(text)
         self.setVisible(bool(text))  # an empty label is drawn only while typing
-        self.setToolTip(self.edge.description() + "\nDouble-click to rename · right-click for more")
+        title, *rest = self.edge.description().split("\n")
+        self.setToolTip(tip(esc(title), *(warning(esc(line)) for line in rest),
+                            f"{kbd('Double-click')} to rename · {kbd('right-click')} for more"))
+        self.edge.setToolTip(self.toolTip())  # the line itself says the same
 
     def boundingRect(self) -> QRectF:
         bounds = super().boundingRect()

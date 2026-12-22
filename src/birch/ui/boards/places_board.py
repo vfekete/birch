@@ -7,6 +7,7 @@ from html import escape
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QWidget
 
+from birch.ui.tooltips import note, set_tip
 from birch.model.entities import Place
 from birch.ui.boards.entity_board import Card, EntityBoard
 from birch.ui.boards.entity_form import EntityForm
@@ -39,7 +40,8 @@ class PlaceForm(EntityForm):
         self.name_edit = self.line_edit("name", "Name, e.g. Café Slavia")
         self.aliases_edit = self.tags_edit("aliases")
         self.aliases_edit.setPlaceholderText("Other names the text uses, e.g. the café")
-        self.aliases_edit.setToolTip("Comma-separated. The Story check finds these in the manuscript too.")
+        set_tip(self.aliases_edit, "Other names", "Other names of the place; separate them with commas.",
+                note("The Story check finds these in the manuscript too."))
         self.description_edit = self.text_edit("description", "What it is and what it feels like", height=90)
         self.details_edit = self.text_edit(
             "details", "The little details: smells, sounds, the chipped cup, who sits where…", minimum=140)

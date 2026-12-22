@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from birch.ui.tooltips import esc, kbd, note, set_tip, tip
 from birch.model.entities import GalleryPicture
 from birch.model.serialization import new_id
 from birch.model.story import Story
@@ -43,6 +44,9 @@ def square_thumbnail(pixmap: QPixmap, side: int) -> QPixmap:
     painter.end()
     return result
 
+
+def caption_tip(caption: str) -> str:
+    return tip(esc(caption) if caption else note("No caption"), f"{kbd('Double-click')} to look at it large")
 
 class ThumbnailList(QListWidget):
     """Thumbnails in a row; image files dropped on it are added, Delete removes the selected one."""
@@ -108,7 +112,8 @@ class GalleryField(QWidget):
         self.viewer: GalleryViewer | None = None
 
         self.list = ThumbnailList()
-        self.list.setToolTip("Double-click to look at it large · drop image files here to add them")
+        set_tip(self.list, "Gallery", f"{kbd('Double-click')} a picture to look at it large",
+                f"{kbd('Drop')} image files here to add them · {kbd('Delete')} removes one")
         self.list.currentRowChanged.connect(lambda _row: self._current_changed())
         self.list.itemDoubleClicked.connect(lambda _item: self.view_current())
         self.list.files_dropped.connect(self.add_files)
@@ -119,27 +124,30 @@ class GalleryField(QWidget):
         self.caption_edit = QLineEdit()
         self.caption_edit.setPlaceholderText("What it shows, e.g. in disguise, as a child, at night")
         self.caption_edit.textEdited.connect(self._caption_edited)
+        set_tip(self.caption_edit, "Caption", "What the selected picture shows.")
 
         self.add_button = QPushButton("Add pictures…")
         self.add_button.clicked.connect(self.choose_files)
+        set_tip(self.add_button, "Add pictures", "Pick image files to add to the gallery.",
+                note("They are stored inside the story file."))
         self.card_button = QPushButton("Use as card picture")
-        self.card_button.setToolTip("Show this picture on the card and at the top of the form")
+        set_tip(self.card_button, "Use as card picture", "Shows this picture on the card and at the top of the form.")
         self.card_button.clicked.connect(self.use_as_card_picture)
         self.view_button = QToolButton()
         self.view_button.setText("View")
-        self.view_button.setToolTip("Look at it large (or double-click it)")
+        set_tip(self.view_button, "View", "Look at it large.", note("Double-clicking it does the same."))
         self.view_button.clicked.connect(self.view_current)
         self.earlier_button = QToolButton()
         self.earlier_button.setText("◀")
-        self.earlier_button.setToolTip("Move earlier in the gallery")
+        set_tip(self.earlier_button, "Move earlier", "One place to the left in the gallery.")
         self.earlier_button.clicked.connect(lambda: self.move_current(-1))
         self.later_button = QToolButton()
         self.later_button.setText("▶")
-        self.later_button.setToolTip("Move later in the gallery")
+        set_tip(self.later_button, "Move later", "One place to the right in the gallery.")
         self.later_button.clicked.connect(lambda: self.move_current(1))
         self.remove_button = QToolButton()
         self.remove_button.setText("✕")
-        self.remove_button.setToolTip("Remove from the gallery (Delete)")
+        set_tip(self.remove_button, "Remove from the gallery", "The picture goes from this card.", keys="Delete")
         self.remove_button.clicked.connect(self.remove_current)
 
         buttons = QHBoxLayout()
@@ -173,7 +181,7 @@ class GalleryField(QWidget):
             pixmap = self.pixmaps.get(picture.picture, self.story.pictures)
             if pixmap is not None and not pixmap.isNull():
                 item.setIcon(QIcon(square_thumbnail(pixmap, THUMBNAIL)))
-            item.setToolTip(picture.caption or "No caption")
+            item.setToolTip(caption_tip(picture.caption))
             self.list.addItem(item)
         self.list.blockSignals(False)
         has_pictures = self.list.count() > 0
@@ -272,7 +280,7 @@ class GalleryField(QWidget):
         picture.caption = text
         item = self.list.currentItem()
         item.setText(text)
-        item.setToolTip(text or "No caption")
+        item.setToolTip(caption_tip(text))
         self.changed.emit()
 
     def view_current(self) -> None:
@@ -303,11 +311,14 @@ class GalleryViewer(QDialog):
         self.caption_label.setWordWrap(True)
         self.previous_button = QPushButton("◀ Previous")
         self.previous_button.clicked.connect(lambda: self.go(-1))
+        set_tip(self.previous_button, "Previous picture", keys="Left")
         self.next_button = QPushButton("Next ▶")
         self.next_button.clicked.connect(lambda: self.go(1))
+        set_tip(self.next_button, "Next picture", keys="Right")
         self.counter_label = QLabel()
         close = QPushButton("Close")
         close.clicked.connect(self.close)
+        set_tip(close, "Close", "Back to the card.", keys="Esc")
         buttons = QHBoxLayout()
         buttons.addWidget(self.previous_button)
         buttons.addStretch()

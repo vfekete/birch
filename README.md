@@ -20,7 +20,8 @@ timelines, all in one file.
   a pistol, a locket), whether or not the story uses them. Inspirations
   can be turned into a character, place, technology, object or event.
 - **Timeline**: boxes placed in time on named lanes, “leads to” arrows,
-  several variants to compare, and a chapters graph showing which chapter
+  groups of boxes (start with the big events, break them down later;
+  expand or collapse any group, groups nest), several variants to compare, and a chapters graph showing which chapter
   tells which event.
 - **Notes** on passages of the text (Ctrl+Alt+M), linked to the boards.
 - **Story check** (Ctrl+Shift+K): who is mentioned where, who met whom

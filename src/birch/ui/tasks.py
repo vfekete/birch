@@ -15,7 +15,9 @@ import time
 from collections.abc import Callable, Generator
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtWidgets import QProgressDialog, QWidget
+from PySide6.QtWidgets import QProgressDialog, QPushButton, QWidget
+
+from birch.ui.tooltips import set_tip
 
 SLICE_MS = 25  # work per event-loop turn
 WAITER_DELAY_MS = 400  # tasks that finish sooner never show the waiter
@@ -98,6 +100,9 @@ class Waiter(QObject):
         self.dialog.setAutoClose(False)
         self.dialog.setAutoReset(False)
         self.dialog.canceled.connect(task.cancel)
+        cancel = QPushButton("Cancel")
+        set_tip(cancel, "Cancel", "Stops it.", keys="Esc")
+        self.dialog.setCancelButton(cancel)
         self.dialog.hide()
         self._latest: Progress = (0, 0)
         self._show_timer = QTimer(self)

@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from birch.ui.tooltips import note, set_tip, tip, warning
 from birch.model.entities import Place
 from birch.model.serialization import new_id
 from birch.model.story import Story
@@ -50,8 +51,11 @@ class PictureField(QWidget):
         self.label.setFixedSize(PICTURE_SIDE, PICTURE_SIDE)
         self.choose_button = QPushButton("Choose picture…")
         self.choose_button.clicked.connect(self.choose)
+        set_tip(self.choose_button, "Choose a picture", "The picture on the card and at the top of the form.",
+                note("It is stored inside the story file."))
         self.remove_button = QPushButton("Remove picture")
         self.remove_button.clicked.connect(self.remove_picture)
+        set_tip(self.remove_button, "Remove the picture", "The card shows its initials again.")
         buttons = QVBoxLayout()
         buttons.addStretch()
         buttons.addWidget(self.choose_button)
@@ -136,7 +140,7 @@ class PlaceCombo(QComboBox):
         self.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.setMinimumContentsLength(12)
         self.lineEdit().setPlaceholderText("Pick a place or type a new one")
-        self.setToolTip("A new name is added to the Places board")
+        set_tip(self, "Place", "Pick a place, or type a new name:", "it is added to the Places board.")
         self.lineEdit().editingFinished.connect(self.commit)
         self.activated.connect(lambda _index: self.commit())
 
@@ -183,7 +187,7 @@ class CharacterChecklist(QListWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._filling = False
-        self.setToolTip("Tick the characters that belong here")
+        set_tip(self, "Characters", "Tick the characters that belong here.")
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setWordWrap(True)
         self.itemChanged.connect(self._item_changed)
@@ -228,7 +232,8 @@ class ChapterChecklist(QListWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._filling = False
-        self.setToolTip("Tick the chapters that tell this")
+        set_tip(self, "Chapters", "Tick the chapters that tell this.",
+                note("Chapters are linked by their titles."))
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setWordWrap(True)
         self.itemChanged.connect(self._item_changed)
@@ -244,7 +249,8 @@ class ChapterChecklist(QListWidget):
             item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(Qt.CheckState.Checked if title in ticked else Qt.CheckState.Unchecked)
             if missing:
-                item.setToolTip("A chapter with this title was renamed or deleted; untick to drop the link")
+                item.setToolTip(tip("Missing chapter", warning("No chapter has this title any more (renamed or deleted)."),
+                                    "Untick to drop the link."))
             self.addItem(item)
         if not self.count():
             item = QListWidgetItem("No chapters yet (Heading 1 in the manuscript).")

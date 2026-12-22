@@ -28,6 +28,8 @@ def make_view(qtbot, story=None):
     view.resize(1100, 700)
     view.show()
     view.set_story(story or Story())
+    if view.board.card_list.count():
+        view.board.card_list.setCurrentRow(0)  # as a click on the first card: the details show
     return view
 
 
@@ -133,7 +135,7 @@ def test_delete_asks_and_removes_relationships(qtbot, monkeypatch):
     view.board.delete_button.click()
     assert [item.name for item in story.characters] == ["Ben", "Clara"]
     assert len(story.relationships) == 1
-    assert view.board.current_entity.name == "Ben"
+    assert view.board.current_entity is None and not view.board.form_scroll.isVisible()  # nothing chosen yet
 
 
 def test_insert_key_adds_a_character(qtbot):

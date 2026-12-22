@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from birch.ui.tooltips import Menu, esc, kbd, tip
 from birch.model.entities import Character, Relationship
 from birch.model.story import Story
 from birch.ui.boards.entity_board import Card, draw_picture
@@ -63,8 +64,9 @@ class CharacterNode(QGraphicsObject):
                       | QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges)
         self.setCursor(Qt.CursorShape.OpenHandCursor)
         self.setZValue(1)
-        self.setToolTip(f"{card.title or 'Unnamed'}\nDrag to move · Shift+drag to another character to connect"
-                        " · double-click to open the card")
+        self.setToolTip(tip(esc(card.title or "Unnamed"), f"{kbd('Drag')} to move it",
+                            f"{kbd('Shift+drag')} to another character to connect them",
+                            f"{kbd('Double-click')} to open the card · {kbd('right-click')} for more"))
 
     def rect(self) -> QRectF:
         return QRectF(-NODE_WIDTH / 2, -NODE_HEIGHT / 2, NODE_WIDTH, NODE_HEIGHT)
@@ -492,19 +494,20 @@ class RelationshipGraph(QGraphicsView):
 
     def edge_menu(self, edge: RelationshipEdge) -> QMenu:
         relationship = edge.relationship
-        menu = QMenu(self)
-        rename = menu.addAction("Rename…")
-        rename.triggered.connect(edge.label.start_editing)
-        both = menu.addAction("Both ways")
+        menu = Menu(self)
+        menu.add("Rename…", "Rename", "Type what they are to each other, e.g. “sister”.",
+                 slot=edge.label.start_editing)
+        both = menu.add("Both ways", "Both ways", "The relationship goes both ways (friends, rivals),",
+                        "not from one to the other (parent, boss).")
         both.setCheckable(True)
         both.setChecked(relationship.mutual)
         both.toggled.connect(lambda checked: self.set_mutual(relationship, checked))
-        reverse = menu.addAction("Reverse direction")
-        reverse.setEnabled(not relationship.mutual)
-        reverse.triggered.connect(lambda: self.reverse(relationship))
+        menu.add("Reverse direction", "Reverse the direction", "Swaps who is what to whom.",
+                 "" if not relationship.mutual else "<i>Both ways: there is no direction.</i>",
+                 slot=lambda: self.reverse(relationship), enabled=not relationship.mutual)
         menu.addSeparator()
-        delete = menu.addAction("Delete relationship")
-        delete.triggered.connect(lambda: self.delete_relationship(relationship))
+        menu.add("Delete relationship", "Delete the relationship", "The two characters stay.",
+                 slot=lambda: self.delete_relationship(relationship))
         if self.read_only:
             for action in menu.actions():
                 action.setEnabled(False)
@@ -516,14 +519,17 @@ class RelationshipGraph(QGraphicsView):
         self.edge_menu(edge).exec(screen_position)
 
     def node_menu(self, node: CharacterNode) -> QMenu:
-        menu = QMenu(self)
-        open_card = menu.addAction("Open card")
-        open_card.triggered.connect(lambda: self.character_activated.emit(node.character.id))
+        menu = Menu(self)
+        menu.add("Open card", "Open the card", "Shows the character in the form.",
+                 slot=lambda: self.character_activated.emit(node.character.id))
         connect = menu.addMenu("Connect to")
+        connect.menuAction().setToolTip(tip("Connect to", "A new relationship with the character you pick.",
+                                            f"{kbd('Shift+drag')} to a character does the same."))
         others = [item for item in self.story.characters if item.id != node.character.id]
         connect.setEnabled(bool(others) and not self.read_only)
         for other in sorted(others, key=lambda item: item.name.casefold()):
             action = QAction(other.name or "Unnamed", connect)
+            action.setToolTip(tip("Connect", f"A new relationship with {esc(other.name or 'Unnamed')}."))
             action.triggered.connect(lambda _checked=False, target=other.id:
                                      self.connect_characters(node.character.id, target))
             connect.addAction(action)

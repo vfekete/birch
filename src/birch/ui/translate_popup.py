@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from birch.ui.tooltips import note, set_tip
 from birch.services.translate import TRANSLATION_LANGUAGES, Translator
 
 TranslatorFactory = Callable[[str, str, str], Translator]  # (text, source, target)
@@ -43,6 +44,8 @@ class TranslationPopup(QDialog):
         self.target_combo = self._language_combo(target)
         again = QPushButton("Translate")
         again.clicked.connect(self.translate)
+        set_tip(again, "Translate", "Translates the selection again, between the languages you picked.",
+                note("Only the selected text is sent."))
         languages = QHBoxLayout()
         languages.addWidget(QLabel("From"))
         languages.addWidget(self.source_combo)
@@ -68,6 +71,12 @@ class TranslationPopup(QDialog):
         self.copy_button.clicked.connect(lambda: QApplication.clipboard().setText(self.result.toPlainText()))
         self.replace_button.clicked.connect(self.replace_selection)
         buttons.rejected.connect(self.close)
+        set_tip(self.copy_button, "Copy", "Copies the translation to the clipboard.")
+        set_tip(self.replace_button, "Replace the selection", "Puts the translation in place of the selected text.",
+                note("Undo takes it back."))
+        set_tip(buttons.button(QDialogButtonBox.StandardButton.Close), "Close", keys="Esc")
+        set_tip(self.source_combo, "From", "The language of the selected text.")
+        set_tip(self.target_combo, "To", "The language to translate into.")
 
         layout = QVBoxLayout(self)
         layout.addLayout(languages)

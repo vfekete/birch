@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from birch.ui.tooltips import Menu, esc, kbd, tip, warning
 from birch.model.entities import Event
 from birch.model.story import Story
 from birch.model.timeline import Timeline
@@ -71,10 +72,13 @@ class Box(QGraphicsObject):
         self.connect_target = False
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable)
         self.setZValue(1)
-        tips = {CHAPTER: "Double-click to go to the chapter · Shift+drag to an event to link them",
-                EVENT: "Double-click to open the event card · Shift+drag to a chapter to link them",
-                MISSING: "No chapter has this title any more (renamed?) · right-click to link to another one"}
-        self.setToolTip(f"{title}\n{subtitle}\n{tips[kind]}".replace("\n\n", "\n"))
+        tips = {CHAPTER: (f"{kbd('Double-click')} to go to the chapter",
+                          f"{kbd('Shift+drag')} to an event to link them"),
+                EVENT: (f"{kbd('Double-click')} to open the event card",
+                        f"{kbd('Shift+drag')} to a chapter to link them"),
+                MISSING: (warning("No chapter has this title any more (renamed?)"),
+                          f"{kbd('Right-click')} to link to another one")}
+        self.setToolTip(tip(esc(title), f"<i>{esc(subtitle)}</i>" if subtitle else "", *tips[kind]))
 
     def boundingRect(self) -> QRectF:
         return QRectF(-3, -3, BOX_WIDTH + 6, BOX_HEIGHT + 6)
@@ -135,7 +139,8 @@ class LinkItem(QGraphicsLineItem):
         self.chapter = chapter
         self.event_box = event_box
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable)
-        self.setToolTip(f"“{chapter.title}” tells “{event_box.title}” · right-click to remove")
+        self.setToolTip(tip(f"“{esc(chapter.title)}” tells “{esc(event_box.title)}”",
+                            f"{kbd('Right-click')} to remove the link"))
 
     def paint(self, painter: QPainter, option: QStyleOptionGraphicsItem, widget: QWidget | None = None) -> None:
         palette = palette_of(widget)
@@ -158,10 +163,10 @@ class LinkItem(QGraphicsLineItem):
         return stroker.createStroke(path)
 
     def contextMenuEvent(self, event: QGraphicsSceneContextMenuEvent) -> None:
-        menu = QMenu(self.graph)
-        remove = menu.addAction("Remove link")
-        remove.triggered.connect(lambda: self.graph.unlink(self.chapter.link_title, self.event_box.key))
-        remove.setEnabled(not self.graph.read_only)
+        menu = Menu(self.graph)
+        menu.add("Remove link", "Remove the link", f"“{esc(self.chapter.title)}” no longer tells this event.",
+                 slot=lambda: self.graph.unlink(self.chapter.link_title, self.event_box.key),
+                 enabled=not self.graph.read_only)
         menu.exec(event.screenPos())
 
 
@@ -280,22 +285,24 @@ class ChaptersGraph(QGraphicsView):
         self.changed.emit()
 
     def box_menu(self, box: Box) -> QMenu | None:
-        menu = QMenu(self)
+        menu = Menu(self)
         if box.kind == MISSING:
             relink = menu.addMenu("Link to chapter")
+            relink.menuAction().setToolTip(tip("Link to another chapter",
+                                               "Events told by the missing chapter are linked to the one you pick."))
             for title in dict.fromkeys(self.chapter_titles):
                 action = relink.addAction(title or "Untitled chapter")
+                action.setToolTip(tip("Link to this chapter", f"The events go to “{esc(title or 'Untitled chapter')}”."))
                 action.triggered.connect(lambda _checked=False, new=title: self.relink(box.key, new))
             relink.setEnabled(bool(self.chapter_titles) and not self.read_only)
-            remove = menu.addAction("Remove its links")
-            remove.triggered.connect(lambda: self.relink(box.key, None))
-            remove.setEnabled(not self.read_only)
+            menu.add("Remove its links", "Remove its links", "The events no longer name this missing chapter.",
+                     slot=lambda: self.relink(box.key, None), enabled=not self.read_only)
         elif box.kind == CHAPTER:
-            go = menu.addAction("Go to chapter")
-            go.triggered.connect(lambda: self.chapter_activated.emit(box.key))
+            menu.add("Go to chapter", "Go to the chapter", "Shows it in the manuscript.",
+                     slot=lambda: self.chapter_activated.emit(box.key))
         else:
-            open_card = menu.addAction("Open event card")
-            open_card.triggered.connect(lambda: self.open_requested.emit(box.key))
+            menu.add("Open event card", "Open the event", "Shows its card on the Events board.",
+                     slot=lambda: self.open_requested.emit(box.key))
         return menu
 
     def box_at(self, scene_position: QPointF) -> Box | None:

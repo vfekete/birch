@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import QComboBox, QWidget
 
+from birch.ui.tooltips import set_tip
 from birch.model.entities import Event
 from birch.ui.boards.entity_board import Card, EntityBoard
 from birch.ui.boards.entity_form import EntityForm
@@ -23,7 +24,7 @@ class EventForm(EntityForm):
                                          minimum=180)
         self.chapters_list = self.chapter_list("chapters")
         self.used_box = self.check_box("used", "Used in the story")
-        self.used_box.setToolTip("Tick it once the event is written into the manuscript")
+        set_tip(self.used_box, "Used in the story", "Tick it once the event is written into the manuscript.")
         self.fields.addRow("Title", self.title_edit)
         self.fields.addRow("When", self.time_edit)
         self.fields.addRow("Place", self.place_combo_box)
@@ -54,7 +55,7 @@ class EventsBoard(EntityBoard):
         super().__init__("event", "events", self.event_form, parent)
         self.show_combo = QComboBox()
         self.show_combo.addItems(["All", "Not used yet", "Used"])
-        self.show_combo.setToolTip("Show all events, or only those used / not used in the story")
+        set_tip(self.show_combo, "Show", "All events, or only those used or not used in the story yet.")
         self.show_combo.currentIndexChanged.connect(self.apply_filter)
         self.buttons.insertWidget(2, self.show_combo)
         self.event_form.used_box.toggled.connect(lambda _checked: self.apply_filter())

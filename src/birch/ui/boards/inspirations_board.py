@@ -6,6 +6,7 @@ from PySide6.QtCore import QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QPushButton, QWidget
 
+from birch.ui.tooltips import note, set_tip
 from birch.model.entities import Character, Event, GalleryPicture, Inspiration, Place, StoryObject, Technology
 from birch.model.serialization import new_id
 from birch.ui.boards.entity_board import Card, EntityBoard
@@ -35,7 +36,7 @@ class InspirationForm(EntityForm):
         self.tags_field = self.tags_edit("tags")
         self.link_edit = self.line_edit("link", "A web address or a file, optional")
         self.open_link_button = QPushButton("Open")
-        self.open_link_button.setToolTip("Open the link in your browser or file viewer")
+        set_tip(self.open_link_button, "Open the link", "In your browser, or the file in its viewer.")
         self.open_link_button.clicked.connect(self.open_link)
         self.link_edit.textChanged.connect(lambda text: self.open_link_button.setEnabled(bool(text.strip())))
         link_row = QHBoxLayout()
@@ -54,7 +55,8 @@ class InspirationForm(EntityForm):
         self.promote_buttons: dict[str, QPushButton] = {}
         for index, kind in enumerate(PROMOTION_KINDS):
             button = QPushButton(kind)
-            button.setToolTip(f"Make a new {kind} from this inspiration (it stays here too)")
+            set_tip(button, f"Turn into a {kind}", f"Makes a new {kind} card from this inspiration",
+                    "(its title, notes, link and pictures).", note("The inspiration stays here too."))
             button.clicked.connect(lambda _checked=False, chosen=kind: self.promote_requested.emit(chosen))
             promote_grid.addWidget(button, 1 + index // PROMOTE_COLUMNS, index % PROMOTE_COLUMNS)
             self.promote_buttons[kind] = button

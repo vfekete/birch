@@ -17,6 +17,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from birch.ui.tooltips import set_tip
+
 OVERVIEW_NAME = "overview_name"  # action property: its name here when its text changes (“100 %”)
 
 # Gestures that aren't menu actions: (where, what, how).
@@ -107,6 +109,8 @@ class ShortcutsDialog(QDialog):
             item.setData(0, Qt.ItemDataRole.UserRole, group)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(self.close)
+        set_tip(buttons.button(QDialogButtonBox.StandardButton.Close), "Close", keys="Esc")
+        set_tip(self.filter_edit, "Filter", "Shows only the shortcuts whose name or keys contain what you type.")
         layout = QVBoxLayout(self)
         layout.addWidget(self.filter_edit)
         layout.addWidget(self.tree, 1)
