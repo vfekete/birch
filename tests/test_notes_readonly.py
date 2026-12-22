@@ -190,6 +190,7 @@ def test_read_only_changes_nothing_and_never_writes(qtbot, window, tmp_path):
     assert not board.new_button.isEnabled()
     board.add_entity()
     assert len(window.document.story.characters) == 2
+    board.card_list.setCurrentRow(0)
     form = board.character_form
     assert form.name_edit.isReadOnly() and not form.add_relationship_button.isEnabled()
     window.characters_view.show_graph()

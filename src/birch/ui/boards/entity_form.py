@@ -42,6 +42,7 @@ class EntityForm(QWidget):
         self.content_layout = QVBoxLayout(self.content)
         self.content_layout.setContentsMargins(0, 0, 0, 0)
         self.content_layout.addLayout(self.fields)
+        self.panel: QWidget | None = None  # what holds the form: shown only while something is selected
         self.nothing_label = QLabel(NOTHING_SELECTED)
         self.nothing_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.nothing_label.setWordWrap(True)
@@ -138,6 +139,9 @@ class EntityForm(QWidget):
         self.pixmaps.clear()
 
     def show_entity(self, entity) -> None:
+        """Shows an entity's details; with None, the details panel (`panel`, when set) is hidden."""
+        if self.panel is not None:
+            self.panel.setVisible(entity is not None)
         self._loading = True
         self.entity = entity
         self.content.setVisible(entity is not None)

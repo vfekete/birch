@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from collections.abc import Callable
 
 from PySide6.QtCore import Qt, QTimer, Signal
@@ -18,6 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from birch.ui.tooltips import esc, kbd, prose, set_tip, tip
 from birch.model.story import Story
 from birch.model.timeline import Timeline
 from birch.services import consistency
@@ -82,18 +85,22 @@ class StoryCheckPanel(QWidget):
         document.contentsChanged.connect(self.mark_outdated)
 
         self.refresh_button = QPushButton("Check again")
-        self.refresh_button.setToolTip("How Birch checks (no AI, nothing leaves the computer):\n\n" + RULES)
+        rules = [item.replace("\n", " ") for item in re.split(r"\n- |^- ", RULES) if item.strip()]
+        self.refresh_button.setToolTip(tip("Check again", "Looks at the whole story again.",
+                                           "<br><b>How Birch checks</b> <i>(no AI, nothing leaves the computer)</i>:",
+                                           *(prose("• " + " ".join(item.split())) for item in rules)))
         self.refresh_button.clicked.connect(self.refresh)
         self.status_text = ""
 
         self.chapter_label = QLabel()
         self.chapter_label.setWordWrap(True)
         self.mentions_list = double_clicked_list()
-        self.mentions_list.setToolTip("Double-click to open the card")
+        set_tip(self.mentions_list, "Mentioned here", "Characters and places named in this chapter.",
+                f"{kbd('Double-click')} to open the card")
         self.notes_list = double_clicked_list()
-        self.notes_list.setToolTip("Notes on passages of this chapter; double-click to open")
+        set_tip(self.notes_list, "Notes", "Notes on passages of this chapter.", f"{kbd('Double-click')} to open one")
         self.told_list = double_clicked_list()
-        self.told_list.setToolTip("Events linked to this chapter; double-click to open")
+        set_tip(self.told_list, "Told here", "Events linked to this chapter.", f"{kbd('Double-click')} to open one")
         chapter_page = QWidget()
         chapter_layout = QVBoxLayout(chapter_page)
         chapter_layout.addWidget(self.chapter_label)
@@ -131,7 +138,8 @@ class StoryCheckPanel(QWidget):
         meetings_layout.addStretch()
 
         self.warnings_list = double_clicked_list()
-        self.warnings_list.setToolTip("Double-click to go to the paragraph or open the event")
+        set_tip(self.warnings_list, "Warnings", "What may not add up in the story.",
+                f"{kbd('Double-click')} to go to the paragraph or open the event")
         warnings_page = QWidget()
         warnings_layout = QVBoxLayout(warnings_page)
         warnings_layout.addWidget(self.warnings_list)
@@ -260,7 +268,9 @@ class StoryCheckPanel(QWidget):
             if places.get(note.id, (-2, 0))[0] == self.chapter:
                 item = QListWidgetItem(f"{note.title or 'Untitled note'}{'  ✓' if note.check else ''}")
                 item.setData(NOTE_ROLE, note.id)
-                item.setToolTip(note.text)
+                item.setToolTip(tip(esc(note.title or "Untitled note"),
+                                    prose(note.text) if note.text.strip() else "<i>No text yet.</i>",
+                                    f"{kbd('Double-click')} to open it"))
                 self.notes_list.addItem(item)
         if not self.notes_list.count():
             self.notes_list.addItem(self._quiet_item("None (select text → Add note)."))

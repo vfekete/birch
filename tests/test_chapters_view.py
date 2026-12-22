@@ -30,7 +30,7 @@ def test_list_shows_chapters_and_word_count(view, qtbot):
     with qtbot.waitSignal(view.word_count_changed) as signal:
         view.refresh_chapters()
     assert signal.args == [7]
-    assert view.chapter_panel.list.item(0).toolTip() == "3 words"
+    assert "3 words" in view.chapter_panel.list.item(0).toolTip()
 
 
 def test_go_to_chapter_moves_cursor(view):

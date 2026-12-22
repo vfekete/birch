@@ -31,6 +31,7 @@ from birch.ui.boards.entity_form import NOTHING_SELECTED, EntityForm
 from birch.ui.graph.chapters_graph import ChaptersGraph
 from birch.ui.graph.time_axis import change_unit, span_label, start_date
 from birch.ui.graph.timeline_graph import MAX_PIXELS_PER_UNIT, MIN_PIXELS_PER_UNIT, TimelineGraph
+from birch.ui.tooltips import kbd, note, set_tip, tip as tip_text, warning
 
 TIME_LIMIT = 1_000_000
 NO_TIME = -TIME_LIMIT - 1  # the spin boxes' minimum, shown empty: the box has no time
@@ -53,8 +54,10 @@ class NodeForm(EntityForm):
             spin.setDecimals(2)
             spin.setKeyboardTracking(False)
             spin.valueChanged.connect(self._span_edited)
-        self.start_spin.setToolTip("When it starts, in the timeline's units")
-        self.end_spin.setToolTip("When it ends (it covers the time up to here)")
+        set_tip(self.start_spin, "Starts", "When it starts, in the timeline's units.",
+                note("A group's time comes from its boxes."))
+        set_tip(self.end_spin, "Ends", "When it ends: it covers the time up to here.",
+                note("A group's time comes from its boxes."))
         self.span_label = QLabel()
         self.span_label.setEnabled(False)
         span_row = QHBoxLayout()
@@ -64,16 +67,18 @@ class NodeForm(EntityForm):
         span_row.addWidget(self.end_spin, 1)
 
         self.event_combo = QComboBox()
-        self.event_combo.setToolTip("The event on the Events board this box shows")
+        set_tip(self.event_combo, "Event", "The event on the Events board this box shows.",
+                note("Linked events tie the box to their chapters."))
         self.event_combo.activated.connect(self._event_chosen)
         self.open_event_button = QToolButton()
         self.open_event_button.setText("Open")
-        self.open_event_button.setToolTip("Open the event's card")
+        set_tip(self.open_event_button, "Open the event", "Shows the linked event's card on the Events board.")
         self.open_event_button.clicked.connect(
             lambda: self.entity and self.entity.event_id and self.open_requested.emit(self.entity.event_id))
         self.new_event_button = QToolButton()
         self.new_event_button.setText("New event")
-        self.new_event_button.setToolTip("Make an event on the Events board from this box and link it")
+        set_tip(self.new_event_button, "New event", "Makes an event on the Events board from this box",
+                "(title, place, characters, notes) and links it.")
         self.new_event_button.clicked.connect(self.new_event)
         event_row = QHBoxLayout()
         event_row.addWidget(self.event_combo, 1)
@@ -84,6 +89,8 @@ class NodeForm(EntityForm):
         self.characters_list = self.checklist("character_ids")
         self.notes_edit = self.text_edit("notes", "Notes for this variant of the timeline", minimum=120)
         self.delete_button = QPushButton("Delete box")
+        set_tip(self.delete_button, "Delete", "Removes the box and its arrows from this variant.",
+                warning("A group goes with all the boxes in it (you are asked first)."))
         self.fields.addRow("Title", self.title_edit)
         self.fields.addRow("Time", span_row)
         self.fields.addRow("", self.span_label)
@@ -104,8 +111,16 @@ class NodeForm(EntityForm):
             spin.blockSignals(True)
             spin.setValue(value if node.timed else NO_TIME)
             spin.blockSignals(False)
-        self.span_label.setText(span_label(self.timeline, node.start, node.end) if node.timed
-                                else "No time: it was moved by hand. Type when it starts.")
+        kids = len(self.timeline.children(node.id))
+        for spin in (self.start_spin, self.end_spin):  # a group's time is its boxes'
+            spin.setEnabled(not kids and not self.read_only)
+        if kids:
+            when = span_label(self.timeline, node.start, node.end) if node.timed else "no time yet"
+            self.span_label.setText(f"A group: from its {kids} {'box' if kids == 1 else 'boxes'}, {when}")
+        else:
+            self.span_label.setText(span_label(self.timeline, node.start, node.end) if node.timed
+                                    else "No time: it was moved by hand. Type when it starts.")
+        self.delete_button.setText("Delete group" if kids else "Delete box")
         self.event_combo.clear()
         self.event_combo.addItem("(none)", None)
         for event in sorted(self.story.events, key=lambda item: item.title.casefold()):
@@ -161,7 +176,10 @@ class NodeForm(EntityForm):
         return event
 
     def extra_read_only(self, read_only: bool) -> None:
-        for widget in (self.start_spin, self.end_spin, self.event_combo, self.delete_button):
+        group = self.entity is not None and bool(self.timeline.children(self.entity.id))
+        for widget in (self.start_spin, self.end_spin):
+            widget.setEnabled(not read_only and not group)
+        for widget in (self.event_combo, self.delete_button):
             widget.setEnabled(not read_only)
         self.new_event_button.setEnabled(not read_only and self.entity is not None
                                          and self.story.event(self.entity.event_id) is None)
@@ -191,35 +209,44 @@ class TimelineView(QWidget):
         self.variant_combo = QComboBox()
         self.variant_combo.setEditable(True)
         self.variant_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
-        self.variant_combo.setToolTip("Timeline variant; type here to rename it")
+        set_tip(self.variant_combo, "Timeline variant", "Pick the variant to show.",
+                "Type here to rename it.")
         self.variant_combo.setMinimumContentsLength(14)
         self.variant_combo.activated.connect(self._variant_chosen)
         self.variant_combo.lineEdit().editingFinished.connect(self._rename_variant)
         self.duplicate_button = QPushButton("Duplicate")
-        self.duplicate_button.setToolTip("Copy this variant to try another order of events")
+        set_tip(self.duplicate_button, "Duplicate the variant", "A copy of this variant, to try another order of events.",
+                note("The two change independently."))
         self.duplicate_button.clicked.connect(self.duplicate_variant)
         self.new_variant_button = QPushButton("New")
-        self.new_variant_button.setToolTip("An empty variant")
+        set_tip(self.new_variant_button, "New variant", "An empty timeline variant, in the same time units.")
         self.new_variant_button.clicked.connect(self.new_variant)
         self.delete_variant_button = QPushButton("Delete")
+        set_tip(self.delete_variant_button, "Delete the variant", "Removes this variant with all its boxes (you are asked first).",
+                note("The last variant can't be deleted."))
         self.delete_variant_button.clicked.connect(self.delete_variant)
         self.compare_combo = QComboBox()
-        self.compare_combo.setToolTip("Show where another variant differs: dashed outlines (grey: placed elsewhere here, red: missing here)")
+        set_tip(self.compare_combo, "Compare with", "Shows where another variant differs, as dashed outlines:",
+                "&nbsp;&nbsp;• <b>grey</b>: the box is elsewhere in this variant",
+                f"&nbsp;&nbsp;• {warning('<b>red</b>')}: the box is missing here")
         self.compare_combo.activated.connect(lambda _index: self.show_current())
 
         self.unit_combo = QComboBox()
         for unit in UNITS:
             self.unit_combo.addItem(f"{unit}s", unit)
-        self.unit_combo.setToolTip("What one step on the time axis is; boxes keep their dates when you change it")
+        set_tip(self.unit_combo, "Time unit", "What one step of the time axis is.",
+                note("Boxes keep their dates when you change it."))
         self.unit_combo.activated.connect(self._unit_chosen)
         self.calendar_box = QCheckBox("from")
-        self.calendar_box.setToolTip("Show calendar dates; time 1 is this date")
+        set_tip(self.calendar_box, "Calendar dates", "Shows dates instead of numbers on the axis;",
+                "time 1 is the date beside.")
         self.calendar_box.toggled.connect(self._calendar_changed)
         self.date_edit = QDateEdit()
         self.date_edit.setCalendarPopup(True)
         self.date_edit.setDisplayFormat("yyyy-MM-dd")
         self.date_edit.setDateRange(QDate(1, 1, 1), QDate(9999, 12, 31))
         self.date_edit.dateChanged.connect(self._calendar_changed)
+        set_tip(self.date_edit, "First date", "The calendar date of time 1.")
 
         top = QHBoxLayout()
         top.setContentsMargins(6, 6, 6, 0)
@@ -239,27 +266,52 @@ class TimelineView(QWidget):
 
         self.graph = TimelineGraph()
         self.add_box_button = QPushButton("Add box")
-        self.add_box_button.setToolTip("Add a box in the middle of the view (or double-click the timeline)")
+        set_tip(self.add_box_button, "Add a box", "A new box in the middle of the view.",
+                "With a group selected, the box goes into that group.",
+                f"{kbd('Double-click')} the timeline (or inside a group) to add one there.")
         self.add_box_button.clicked.connect(self.graph.add_node_in_view)
         self.fit_button = fit_button = QPushButton("Fit")
         fit_button.clicked.connect(self.graph.fit)
+        set_tip(fit_button, "Fit", "Zooms so that every box shows.")
         self.zoom_out_button, self.zoom_in_button = zoom_out, zoom_in = QToolButton(), QToolButton()
         zoom_out.setText("−")
         zoom_in.setText("+")
-        zoom_out.setToolTip("Show more time (Ctrl+wheel)")
-        zoom_in.setToolTip("Show less time, in more detail (Ctrl+wheel)")
+        set_tip(zoom_out, "Zoom out", "Shows more time.", keys="Ctrl+wheel")
+        set_tip(zoom_in, "Zoom in", "Shows less time, in more detail.", keys="Ctrl+wheel")
         zoom_out.clicked.connect(lambda: self.graph.zoom_by(-1))
         zoom_in.clicked.connect(lambda: self.graph.zoom_by(1))
-        hint = QLabel("Double-click to add a box · Ctrl+click to select several · drag to move (moved sideways, the "
-                      "time is cleared) · Delete removes · Shift+drag to another box: leads to · right-click for more")
-        hint.setEnabled(False)
-        hint.setWordWrap(True)
+        self.add_inside_button = QPushButton("Add inside")
+        set_tip(self.add_inside_button, "Add inside", "Adds a box inside the selected box,",
+                "which becomes a group: break a big event down into smaller ones.",
+                note("The first box takes the whole time of the group."))
+        self.add_inside_button.clicked.connect(self.add_inside)
+        self.group_button = QPushButton("Group")
+        set_tip(self.group_button, "Group", "Puts the selected boxes in a new group.",
+                f"{kbd('Ctrl+click')} to select several.",
+                note("They must all be in the same group, or all on the timeline itself."))
+        self.group_button.clicked.connect(lambda: self.graph.group_nodes(self.graph.selected_nodes()))
+        self.ungroup_button = QPushButton("Ungroup")
+        set_tip(self.ungroup_button, "Ungroup", "Takes the selected boxes out of their group;",
+                "each goes next to the group it was in.")
+        self.ungroup_button.clicked.connect(lambda: self.graph.take_out(self.graph.selected_nodes()))
+        self.expand_all_button = QToolButton()
+        self.expand_all_button.setText("Expand all")
+        set_tip(self.expand_all_button, "Expand all", "Opens every group to show the boxes in it.")
+        self.expand_all_button.clicked.connect(lambda: self.graph.set_all_collapsed(False))
+        self.collapse_all_button = QToolButton()
+        self.collapse_all_button.setText("Collapse all")
+        set_tip(self.collapse_all_button, "Collapse all", "Closes every group into one box.")
+        self.collapse_all_button.clicked.connect(lambda: self.graph.set_all_collapsed(True))
         graph_bar = QHBoxLayout()
         graph_bar.addWidget(self.add_box_button)
+        for button in (self.add_inside_button, self.group_button, self.ungroup_button, self.expand_all_button,
+                       self.collapse_all_button):
+            graph_bar.addWidget(button)
+        graph_bar.addSpacing(8)
         graph_bar.addWidget(fit_button)
         graph_bar.addWidget(zoom_out)
         graph_bar.addWidget(zoom_in)
-        graph_bar.addWidget(hint, 1)
+        graph_bar.addStretch(1)
         graph_area = QWidget()
         graph_layout = QVBoxLayout(graph_area)
         graph_layout.setContentsMargins(6, 6, 0, 6)
@@ -271,6 +323,7 @@ class TimelineView(QWidget):
         form_scroll.setWidgetResizable(True)
         form_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         form_scroll.setWidget(self.form)
+        self.form.panel = form_scroll  # the details show only while one box is selected
         form_scroll.setMinimumWidth(320)
         timeline_page = QSplitter()
         timeline_page.setChildrenCollapsible(False)
@@ -281,16 +334,12 @@ class TimelineView(QWidget):
 
         self.graph.rebuilt.connect(self._update_view_buttons)
         self.chapters_graph = ChaptersGraph()
-        chapters_hint = QLabel("Which chapters tell which events. Lines that cross: the story is told out of "
-                               "order. Shift+drag between a chapter and an event to link them · right-click "
-                               "to remove · double-click to open · Ctrl+wheel to zoom")
-        chapters_hint.setEnabled(False)
-        chapters_hint.setWordWrap(True)
         self.chapters_fit_button = chapters_fit = QPushButton("Fit")
         chapters_fit.clicked.connect(self.chapters_graph.fit)
+        set_tip(chapters_fit, "Fit", "Zooms so that every chapter and event shows.")
         chapters_bar = QHBoxLayout()
         chapters_bar.addWidget(chapters_fit)
-        chapters_bar.addWidget(chapters_hint, 1)
+        chapters_bar.addStretch(1)
         chapters_page = QWidget()
         chapters_layout = QVBoxLayout(chapters_page)
         chapters_layout.setContentsMargins(6, 6, 6, 6)
@@ -301,6 +350,15 @@ class TimelineView(QWidget):
         self.tabs.setDocumentMode(True)
         self.tabs.addTab(timeline_page, "Timeline")
         self.tabs.addTab(chapters_page, "Chapters")
+        self.tabs.setTabToolTip(TIMELINE_TAB, tip_text("Timeline", "Boxes placed in time on named lanes,",
+                                                       "joined by “leads to” arrows; boxes can hold boxes.",
+                                                       note("Hover a box or a button to see what it does.")))
+        self.tabs.setTabToolTip(CHAPTERS_TAB, tip_text(
+            "Chapters", "Which chapters tell which events.",
+            note("Lines that cross: the story is told out of order."),
+            f"{kbd('Shift+drag')} between a chapter and an event to link them",
+            f"{kbd('Right-click')} a line to remove it · {kbd('double-click')} a box to open it",
+            f"{kbd('Ctrl+wheel')} to zoom"))
         self.tabs.currentChanged.connect(lambda _index: self.refresh())
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -327,6 +385,24 @@ class TimelineView(QWidget):
         count = len(self.graph.selected_nodes())
         self.form.nothing_label.setText(f"Details\n{count} boxes selected" if count > 1 else NOTHING_SELECTED)
         self.form.show_entity(node)
+        self._update_group_buttons()
+
+    def _update_group_buttons(self) -> None:
+        graph = self.graph
+        selected, single = graph.selected_nodes(), graph.selected_node()
+        editable = not self.read_only
+        self.add_inside_button.setEnabled(editable and single is not None)
+        self.group_button.setEnabled(editable and graph.can_group(selected))
+        self.ungroup_button.setEnabled(editable and graph.can_take_out(selected))
+        groups = graph.visible_groups()
+        self.expand_all_button.setEnabled(any(node.collapsed for node in groups))
+        self.collapse_all_button.setEnabled(any(not node.collapsed for node in groups))
+
+    def add_inside(self) -> TimelineNode | None:
+        group = self.graph.selected_node()
+        if group is None or self.read_only:
+            return None
+        return self.graph.add_inside(group)  # the group stays selected for more
 
     def set_read_only(self, read_only: bool) -> None:
         """Variants can still be looked at and compared, but nothing changes."""
@@ -339,10 +415,12 @@ class TimelineView(QWidget):
                        self.calendar_box, self.date_edit):
             widget.setEnabled(not read_only)
         self.delete_variant_button.setEnabled(not read_only and len(self.story.timelines) > 1)
+        self._update_group_buttons()
 
     def _update_view_buttons(self) -> None:
         graph = self.graph
         self.fit_button.setEnabled(bool(graph.timeline.nodes))
+        self._update_group_buttons()
         self.zoom_in_button.setEnabled(graph.pixels_per_unit < MAX_PIXELS_PER_UNIT)
         self.zoom_out_button.setEnabled(graph.pixels_per_unit > MIN_PIXELS_PER_UNIT)
 

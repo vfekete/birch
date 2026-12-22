@@ -34,6 +34,8 @@ def make_board(qtbot, board_type, story):
     board.resize(1000, 700)
     board.show()
     board.set_story(story)
+    if board.card_list.count():
+        board.card_list.setCurrentRow(0)  # as a click on the first card: the details show
     return board
 
 
@@ -293,6 +295,7 @@ def test_links_and_promotion_open_other_boards(qtbot, window):
     assert window.boards["events"].current_entity is story.events[0]
 
     window.show_section("inspirations")
+    window.boards["inspirations"].card_list.setCurrentRow(0)  # a click on the inspiration
     window.boards["inspirations"].promote("character")
     assert window.section_stack.currentWidget() is window.characters_view
     assert window.characters_view.board.current_entity is story.characters[-1]
@@ -315,6 +318,7 @@ def test_boards_show_edits_made_on_other_boards(qtbot, window):
     window.document.story_replaced.emit()
     qtbot.waitUntil(lambda: not window._loading_story)
     window.show_section("characters")
+    window.characters_view.board.card_list.setCurrentRow(0)
     form = window.characters_view.board.character_form
     form.birthplace_combo.setEditText("Vienna")
     form.birthplace_combo.commit()
@@ -322,5 +326,51 @@ def test_boards_show_edits_made_on_other_boards(qtbot, window):
     names = [window.boards["places"].card_list.item(row).text() for row in range(3)]
     assert names == ["Café Slavia", "Flat", "Vienna"]
     window.show_section("events")
+    window.boards["events"].card_list.setCurrentRow(0)
     checklist = window.boards["events"].event_form.characters_list
     assert checklist.count() == 2
+
+
+def test_details_show_only_while_a_card_is_selected(qtbot):
+    from PySide6.QtCore import QPoint, Qt
+
+    story = sample_story()
+    board = PlacesBoard()
+    qtbot.addWidget(board)
+    board.resize(1000, 700)
+    board.show()
+    board.set_story(story)
+    assert board.current_entity is None and not board.form_scroll.isVisible()  # nothing clicked yet
+    item = board.card_list.item(0)
+    QTest.mouseClick(board.card_list.viewport(), Qt.MouseButton.LeftButton,
+                     pos=board.card_list.visualItemRect(item).center())
+    assert board.current_entity is story.places[0] and board.form_scroll.isVisible()
+    empty = board.card_list.viewport().rect().bottomRight() - QPoint(5, 5)  # no card down there
+    QTest.mouseClick(board.card_list.viewport(), Qt.MouseButton.LeftButton, pos=empty)
+    assert board.current_entity is None and not board.form_scroll.isVisible()
+
+    board.card_list.setCurrentRow(1)
+    board.card_list.setFocus()
+    QTest.keyClick(board.card_list, Qt.Key.Key_Escape)
+    assert board.current_entity is None and not board.form_scroll.isVisible()
+    board.add_entity()  # a new card is selected, so its details show
+    assert board.form_scroll.isVisible()
+
+
+def test_timeline_details_show_only_for_one_selected_box(qtbot):
+    from birch.model import Timeline, TimelineNode
+    from birch.ui.timeline_view import TimelineView
+
+    first, second = TimelineNode(title="One", start=1, end=2), TimelineNode(title="Two", start=3, end=4)
+    view = TimelineView()
+    qtbot.addWidget(view)
+    view.show()
+    view.set_story(Story(timelines=[Timeline(nodes=[first, second])]))
+    panel = view.form.panel
+    assert not panel.isVisible()
+    view.graph.select_node(first.id)
+    assert panel.isVisible()
+    view.graph.items[second.id].setSelected(True)
+    assert not panel.isVisible()  # two boxes: no single box's details
+    view.graph.scene().clearSelection()  # what a click on the empty timeline does
+    assert not panel.isVisible()

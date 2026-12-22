@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from birch.ui.tooltips import esc, note, set_tip, tip
 from birch.model.story import Story
 from birch.ui.theme import selected_fill
 
@@ -175,8 +176,20 @@ class CardList(QListWidget):
         self.setSelectionMode(QListWidget.SelectionMode.SingleSelection)
         self.setItemDelegate(CardDelegate(self))
 
+    def mousePressEvent(self, event) -> None:
+        if self.itemAt(event.position().toPoint()) is None:  # a click on the empty space: nothing selected
+            self.clear_current()
+            return
+        super().mousePressEvent(event)
+
+    def clear_current(self) -> None:
+        self.clearSelection()
+        self.setCurrentItem(None)
+
     def keyPressEvent(self, event: QKeyEvent) -> None:
-        if event.key() == Qt.Key.Key_Insert:
+        if event.key() == Qt.Key.Key_Escape and self.currentItem() is not None:
+            self.clear_current()
+        elif event.key() == Qt.Key.Key_Insert:
             self.insert_pressed.emit()
         elif event.key() == Qt.Key.Key_Delete:
             self.delete_pressed.emit()
@@ -203,15 +216,18 @@ class EntityBoard(QWidget):
         form.open_requested.connect(self.open_requested)
 
         self.new_button = QPushButton("New")
-        self.new_button.setToolTip(f"Add a {noun} (Insert in the card list)")
+        set_tip(self.new_button, f"New {noun}", f"Adds a {noun} card and opens it in the form.",
+                keys="Insert")
         self.new_button.clicked.connect(self.add_entity)
         self.delete_button = QPushButton("Delete")
-        self.delete_button.setToolTip(f"Delete the selected {noun} (Delete in the card list)")
+        set_tip(self.delete_button, f"Delete the {noun}", f"Removes the selected {noun} (you are asked first);",
+                "links to it from other cards go too.", keys="Delete")
         self.delete_button.clicked.connect(self.delete_current)
         self.filter_edit = QLineEdit()
         self.filter_edit.setPlaceholderText("Filter…")
         self.filter_edit.setClearButtonEnabled(True)
         self.filter_edit.textChanged.connect(self.apply_filter)
+        set_tip(self.filter_edit, "Filter", "Shows only the cards whose text contains what you type.")
 
         self.card_list = CardList()
         self.card_list.currentItemChanged.connect(self._current_item_changed)
@@ -239,6 +255,7 @@ class EntityBoard(QWidget):
         self.form_scroll.setWidgetResizable(True)
         self.form_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.form_scroll.setWidget(form)
+        form.panel = self.form_scroll  # the details show only while a card is selected
         self.form_scroll.setMinimumWidth(340)
 
         self.splitter = QSplitter()
@@ -326,11 +343,12 @@ class EntityBoard(QWidget):
             self.card_list.addItem(item)
         self.card_list.blockSignals(False)
         self.apply_filter()
-        item = self._item(select_id)
-        if item is None and self.card_list.count():
-            item = self.card_list.item(0)
+        item = self._item(select_id)  # no card chosen: none is selected and the details stay hidden
         if item is None:
-            self._current_item_changed(None)  # setCurrentItem(None) on an empty list emits nothing
+            self.card_list.blockSignals(True)
+            self.card_list.clear_current()
+            self.card_list.blockSignals(False)
+            self._current_item_changed(None)
         else:
             self.card_list.setCurrentItem(item)
 
@@ -365,11 +383,8 @@ class EntityBoard(QWidget):
         entity = self.current_entity
         if entity is None or not self.confirm_delete(entity):
             return
-        row = self.card_list.currentRow()
         self.remove_entity(entity)
-        self.refresh_cards(select_id=None)
-        if self.card_list.count():
-            self.card_list.setCurrentRow(min(row, self.card_list.count() - 1))
+        self.refresh_cards(select_id=None)  # nothing selected: the details hide until a card is clicked
         self.changed.emit()
 
     def confirm_delete(self, entity) -> bool:
@@ -405,7 +420,7 @@ class EntityBoard(QWidget):
         card = self.card(entity)
         item.setText(card.title)
         item.setData(CARD_ROLE, card)
-        item.setToolTip(card.title)
+        item.setToolTip(tip(esc(card.title), note("Click to edit it in the form")))
 
     def _current_item_changed(self, item: QListWidgetItem | None, _previous=None) -> None:
         entity = self.entity(item.data(ID_ROLE)) if item is not None else None

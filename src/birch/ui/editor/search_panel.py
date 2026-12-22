@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from birch.ui.tooltips import note, set_tip
 from birch.ui.editor.chapter_index import ChapterIndex
 from birch.ui.editor.chapters import find_chapters
 
@@ -99,7 +100,14 @@ class SearchPanel(QWidget):
         self.replace_all_button = QPushButton("Replace all")
         self.close_button = QPushButton("✕")
         self.close_button.setFlat(True)
-        self.close_button.setToolTip("Close search (Esc)")
+        set_tip(self.close_button, "Close search", keys="Esc")
+        set_tip(self.case_checkbox, "Match case", "Finds “Anna” but not “anna”.")
+        set_tip(self.whole_words_checkbox, "Whole words", "Finds “cat” but not “catch”.")
+        set_tip(self.replace_button, "Replace", "Replaces the selected result and goes to the next one.")
+        set_tip(self.replace_all_button, "Replace all", "Replaces every result in the manuscript at once.",
+                note("Undo takes it all back."))
+        set_tip(self.find_edit, "Find", "Results show as you type.")
+        set_tip(self.replace_edit, "Replace with", "What the found text becomes.")
         self.summary = QLabel()
         self.results = QListWidget()
         self.results.setWordWrap(True)

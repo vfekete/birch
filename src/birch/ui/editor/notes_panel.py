@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from birch.ui.tooltips import esc, note as italic, prose, set_tip, tip, warning
 from birch.model.entities import Note
 from birch.model.story import Story
 from birch.ui.editor.note_marks import NoteMarks, give_colors
@@ -44,7 +45,7 @@ class LinkChecklist(QListWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._filling = False
-        self.setToolTip("Tick what this note is about")
+        set_tip(self, "About", "Tick the characters, places and other cards this note is about.")
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.itemChanged.connect(lambda _item: None if self._filling else self.changed.emit())
 
@@ -189,13 +190,15 @@ class NotesPanel(QWidget):
         self.links = LinkChecklist()
         self.links.changed.connect(self._edited)
         self.check_box = QCheckBox("Check in the Story check")
-        self.check_box.setToolTip("The Story check then looks at this note: linked characters should know each "
-                                  "other by this point of the story; otherwise it reminds you of the note.")
+        set_tip(self.check_box, "Check in the Story check", "The Story check then looks at this note:",
+                "the linked characters should know each other by this point of the story;",
+                "otherwise it reminds you of the note.")
         self.check_box.toggled.connect(self._edited)
         self.go_button = QPushButton("Go to passage")
         self.go_button.clicked.connect(self.go_to_passage)
+        set_tip(self.go_button, "Go to the passage", "Selects the noted text in the manuscript.")
         self.delete_button = QPushButton("Delete note")
-        self.delete_button.setToolTip("Deletes the note; the text stays as it is")
+        set_tip(self.delete_button, "Delete the note", "The text it was on stays as it is.")
         self.delete_button.clicked.connect(self.delete_current)
         buttons = QHBoxLayout()
         buttons.addWidget(self.go_button)
@@ -271,14 +274,14 @@ class NotesPanel(QWidget):
     def _fill_item(self, item: QListWidgetItem, note: Note) -> None:
         item.setText(self._item_text(note))
         links = self.link_names(note)
-        tip = note.text.strip() or "No text yet."
+        lines = [prose(note.text.strip()) if note.text.strip() else italic("No text yet.")]
         if note.check:
-            tip += "\n\n✓ Checked in the Story check."
+            lines.append("✓ Checked in the Story check")
         if links:
-            tip += "\n\nAbout: " + ", ".join(links)
+            lines.append("<b>About:</b> " + esc(", ".join(links)))
         if self.marks.is_lost(note.id):
-            tip += "\n\nIts passage was removed; the note stays at that place."
-        item.setToolTip(tip)
+            lines.append(warning("Its passage was removed; the note stays at that place."))
+        item.setToolTip(tip(esc(note.title.strip() or "Untitled note"), *lines))
 
     def search_text(self, note: Note) -> str:
         found = self.marks.range(note.id) or (note.start, note.end)
@@ -364,7 +367,8 @@ class NotesPanel(QWidget):
         lost = self.marks.is_lost(note.id)
         self.lost_label.setVisible(lost)
         self.go_button.setEnabled(not lost)
-        self.go_button.setToolTip("Its passage was removed" if lost else "Select the passage in the text")
+        set_tip(self.go_button, "Go to the passage",
+                warning("Its passage was removed.") if lost else "Selects the noted text in the manuscript.")
         self._filling = False
 
     def _edited(self) -> None:

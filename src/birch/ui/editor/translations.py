@@ -12,6 +12,7 @@ from PySide6.QtCore import QPointF, Qt, Signal
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QStackedWidget, QToolButton, QVBoxLayout, QWidget
 
+from birch.ui.tooltips import esc, set_tip, warning
 from birch.services.translate import TRANSLATION_LANGUAGES
 from birch.ui.editor.chapter_index import ChapterIndex
 from birch.ui.editor.chapters import CHAPTER_HEADING_LEVEL, UNTITLED_CHAPTER
@@ -135,7 +136,8 @@ class LanguageHeader(QWidget):
 
     def set_code(self, code: str) -> None:
         self.label.setText(language_label(code) if code else "")
-        self.remove_button.setToolTip(f"Remove the {language_name(code)} translation")
+        set_tip(self.remove_button, f"Remove the {esc(language_name(code))} translation",
+                warning("Its text goes with it (you are asked first if it has any)."))
 
 
 class TranslationPane(QWidget):

@@ -2,6 +2,46 @@
 
 Follows [semantic versioning](https://semver.org).
 
+## 1.10.0 — Timeline groups
+- A timeline box can hold boxes: start with the big steps of the story,
+  then break one down. Right-click a box → **Add a box inside** (or the
+  **Add inside** button): it becomes a group, and its first box takes its
+  whole time. Groups can hold groups.
+- An expanded group has no box of its own: it is a border around its
+  boxes, with a ▾ button and its title on the top edge; its boxes share
+  its colour, and the lanes under it move down to make room. Click **▾/▸**
+  (or right-click → Expand/Collapse, or **Expand all** / **Collapse all**)
+  to fold it into one stacked box. Arrows to the boxes inside then point
+  at the group.
+- Selecting an expanded group dims every box and arrow that isn't in it.
+- A group's time is always the one of its boxes (its from/to can't be
+  typed); if it grows over another box, it moves down a lane. An emptied
+  group is an ordinary box again and keeps its time.
+- Dragging never changes what is in a group: a box dragged past its
+  group's border stays in, and the group grows (a longer time, or a new
+  lane at its bottom). A dragged group takes its boxes along and only
+  changes lanes. **Ungroup** takes the selected boxes out of their group;
+  right-click → **Move into** puts a box into a group next to it.
+  **Group** puts the selected boxes (of the same group) in a new group;
+  right-click → **Dissolve group** puts a group's boxes in its place.
+  Double-click inside a group's border, or **Add box** / **Add inside**
+  with a group selected, adds a box to it; the group stays selected, so
+  you can keep adding. Deleting a group
+  asks first, since its boxes go with it.
+- Stored as `parent_id` and `collapsed` on each box in the `.birch` file;
+  older files open as before.
+- Every button, menu item and right-click item has a tooltip saying what
+  it does, laid out on several short lines: a bold title (with its
+  shortcut), the keys and gestures in bold, remarks in italics, why
+  something can't be done in red. Menus show their items' tooltips.
+- The details panel (the form on the right of the boards and of the
+  Timeline) shows only while something is selected: click a card or a
+  box to see it; a click on the empty space (or Esc in the cards) hides it
+  again. Nothing is selected when a board opens or after a delete.
+- The lines of help text above the Timeline, Chapters and Relationships
+  graphs are gone; what they said is in the tooltips of the tabs, buttons
+  and boxes.
+
 ## 1.9.0 — Translations
 - Chapters → toolbar button 🌐＋ adds a translation: another editor opens
   to the right of the original, headed by its flag (the original's flag

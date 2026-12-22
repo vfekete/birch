@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from birch.ui.tooltips import note, set_tip
 from birch.model.entities import Character, Relationship
 from birch.ui.boards.entity_board import Card
 from birch.ui.boards.entity_form import EntityForm
@@ -52,18 +53,19 @@ class RelationshipRow(QFrame):
         self.kind_combo.addItems(DIRECTIONAL_KINDS)
         self.kind_combo.lineEdit().setPlaceholderText("kind, e.g. friend")
         self.kind_combo.setEditText(relationship.kind)
-        self.kind_combo.setToolTip("What they are to each other; pick one or type your own")
+        set_tip(self.kind_combo, "Kind", "What they are to each other: pick one or type your own.")
         self.kind_combo.currentTextChanged.connect(self._kind_changed)
 
         self.other_combo = QComboBox()
-        self.other_combo.setToolTip("The other character")
+        set_tip(self.other_combo, "With", "The other character.")
         for other in others:
             self.other_combo.addItem(character_name(other), other.id)
         self.other_combo.setCurrentIndex(self.other_combo.findData(relationship.other(character.id)))
         self.other_combo.currentIndexChanged.connect(self._other_changed)
 
         self.direction_combo = QComboBox()
-        self.direction_combo.setToolTip("Which way it goes: “Anna → Ben” with “parent” means Anna is Ben's parent")
+        set_tip(self.direction_combo, "Direction", "Which way it goes:",
+                "“Anna → Ben” with “parent” means <i>Anna is Ben's parent</i>.")
         self.direction_combo.addItems(["", "", ""])
         self.update_names()
         self.direction_combo.currentIndexChanged.connect(self._direction_changed)
@@ -74,7 +76,7 @@ class RelationshipRow(QFrame):
 
         self.remove_button = QToolButton()
         self.remove_button.setText("✕")
-        self.remove_button.setToolTip("Remove this relationship")
+        set_tip(self.remove_button, "Remove the relationship", "The two characters stay; only this link goes.")
         self.remove_button.clicked.connect(lambda: self.remove_requested.emit(self.relationship))
 
         for combo in (self.kind_combo, self.other_combo, self.direction_combo):
@@ -149,7 +151,8 @@ class CharacterForm(EntityForm):
         self.name_edit = self.line_edit("name", "Name")
         self.aliases_edit = self.tags_edit("aliases")
         self.aliases_edit.setPlaceholderText("Other names the text uses, e.g. the Count, Mrs. Harker")
-        self.aliases_edit.setToolTip("Comma-separated. The Story check finds these in the manuscript too.")
+        set_tip(self.aliases_edit, "Other names", "Nicknames, titles, short forms; separate them with commas.",
+                note("The Story check finds these in the manuscript too."))
         self.age_edit = self.line_edit("age", "e.g. 34, or “late twenties”")
         self.birth_date_edit = self.line_edit("birth_date", "e.g. 12 May 1961, or “the winter of the flood”")
         self.birthplace_combo = self.place_combo("birthplace_id")
@@ -168,6 +171,9 @@ class CharacterForm(EntityForm):
         relationships_title = QLabel("<b>Relationships</b>")
         self.add_relationship_button = QPushButton("Add relationship")
         self.add_relationship_button.clicked.connect(self.add_relationship)
+        set_tip(self.add_relationship_button, "Add a relationship",
+                "Links this character to another: parent, friend, rival or your own word.",
+                note("It shows on the Relationships tab too."))
         relationships_header = QHBoxLayout()
         relationships_header.addWidget(relationships_title)
         relationships_header.addStretch()
@@ -225,6 +231,7 @@ class CharacterForm(EntityForm):
             row.deleteLater()
         self.relationship_rows = []
         if self.character is None:
+            self.add_relationship_button.setEnabled(False)
             return
         others = self.others()
         for relationship in self.story.relationships_of(self.character.id):

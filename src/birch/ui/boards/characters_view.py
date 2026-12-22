@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QTabWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QPushButton, QTabWidget, QVBoxLayout, QWidget
 
+from birch.ui.tooltips import kbd, note, set_tip, tip
 from birch.model.entities import Character
 from birch.model.story import Story
 from birch.ui.boards.character_form import CharacterForm, character_name
@@ -64,16 +65,15 @@ class CharactersView(QWidget):
 
         self.arrange_button = arrange_button = QPushButton("Arrange in a circle")
         arrange_button.clicked.connect(self.graph.arrange_in_circle)
+        set_tip(arrange_button, "Arrange in a circle", "Puts every character on a circle,",
+                note("so the lines between them are easy to follow."))
         self.fit_button = fit_button = QPushButton("Fit to window")
         fit_button.clicked.connect(self.graph.fit)
-        hint = QLabel("Drag a character to move it · Shift+drag to another character to connect them · "
-                      "double-click a label to rename it · right-click for more · wheel to zoom")
-        hint.setWordWrap(True)
-        hint.setEnabled(False)
+        set_tip(fit_button, "Fit to window", "Zooms so that every character shows.")
         graph_buttons = QHBoxLayout()
         graph_buttons.addWidget(arrange_button)
         graph_buttons.addWidget(fit_button)
-        graph_buttons.addWidget(hint, 1)
+        graph_buttons.addStretch(1)
         graph_page = QWidget()
         graph_layout = QVBoxLayout(graph_page)
         graph_layout.setContentsMargins(6, 6, 6, 6)
@@ -84,6 +84,12 @@ class CharactersView(QWidget):
         self.tabs.setDocumentMode(True)
         self.tabs.addTab(self.board, "Cards")
         self.tabs.addTab(graph_page, "Relationships")
+        self.tabs.setTabToolTip(0, tip("Cards", "Every character, with their details in the form."))
+        self.tabs.setTabToolTip(1, tip("Relationships", "The characters and how they are related, as a graph.",
+                                       f"{kbd('Drag')} a character to move it",
+                                       f"{kbd('Shift+drag')} to another character to connect them",
+                                       f"{kbd('Double-click')} a label to rename it · {kbd('right-click')} for more",
+                                       f"{kbd('Wheel')} to zoom"))
         self.tabs.currentChanged.connect(self._tab_changed)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)

@@ -13,6 +13,8 @@ from PySide6.QtCore import QObject, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QMouseEvent, QPainter, QPaintEvent, QTextDocument
 from PySide6.QtWidgets import QTextEdit, QWidget
 
+from birch.ui.tooltips import kbd, set_tip
+
 MINIMAP_WIDTH = 110
 REPAINT_DELAY_MS = 150
 
@@ -96,7 +98,7 @@ class Minimap(QWidget):
         super().__init__(parent)
         self.setFixedWidth(MINIMAP_WIDTH)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip("Overview: click or drag to scroll")
+        set_tip(self, "Overview", "The whole manuscript in small.", f"{kbd('Click')} or {kbd('drag')} to scroll there")
         self._repaint_timer = QTimer(self)
         self._repaint_timer.setSingleShot(True)
         self._repaint_timer.setInterval(REPAINT_DELAY_MS)

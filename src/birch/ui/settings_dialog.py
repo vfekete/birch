@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from birch.ui.tooltips import kbd, note, set_tip
 from birch.services.translate import LIBRETRANSLATE, SERVICE_LABELS, SERVICES, TRANSLATION_LANGUAGES
 from birch.settings import Settings
 from birch.ui.editor.ornaments import DELIMITER_LABELS
@@ -38,8 +39,10 @@ class SettingsDialog(QDialog):
         for style, label in DELIMITER_LABELS.items():
             self.delimiter_combo.addItem(label, style)
         self.delimiter_combo.setCurrentIndex(self.delimiter_combo.findData(settings.delimiter_style))
-        self.delimiter_combo.setToolTip("Drawn between chapters in the draft view. In page view and in "
-                                        "exports every chapter starts on a new page instead.")
+        set_tip(self.delimiter_combo, "Chapter delimiter", "Drawn between chapters in the draft view.",
+                note("In page view and in exports every chapter starts on a new page instead."))
+        set_tip(self.font_family_combo, "Editor font", "The font of the manuscript on screen.")
+        set_tip(self.font_size_spin, "Font size", "In points.")
 
         self.scrolling_combo = QComboBox()
         self.scrolling_combo.addItem("Smooth", False)
@@ -49,7 +52,9 @@ class SettingsDialog(QDialog):
         self.zoomed_out_combo.addItem("Pages side by side", True)
         self.zoomed_out_combo.addItem("One column of pages", False)
         self.zoomed_out_combo.setCurrentIndex(self.zoomed_out_combo.findData(settings.pages_side_by_side))
-        self.zoomed_out_combo.setToolTip("Page view: what to show when several pages fit next to each other")
+        set_tip(self.zoomed_out_combo, "Zoomed out", "Page view: what to show when several pages fit across.")
+        set_tip(self.scrolling_combo, "Scrolling", "Smoothly, or a page at a time",
+                f"({kbd('wheel')}, {kbd('PgUp')} and {kbd('PgDn')}).")
 
         self.translate_service_combo = QComboBox()
         for service in SERVICES:
@@ -65,6 +70,11 @@ class SettingsDialog(QDialog):
             self.translate_target_combo.addItem(name, code)
         self.translate_target_combo.setCurrentIndex(max(0, self.translate_target_combo.findData(settings.translate_target)))
         self.translate_service_combo.currentIndexChanged.connect(self._update_translate_fields)
+        set_tip(self.translate_service_combo, "Translation service", "Where selected text is sent to be translated.",
+                note("Only the selected text, nothing else."))
+        set_tip(self.translate_server_edit, "LibreTranslate server", "The address of your LibreTranslate server.")
+        set_tip(self.translate_key_edit, "API key", "If your server needs one.")
+        set_tip(self.translate_target_combo, "Translate to", "The language translations are shown in.")
         self._update_translate_fields()
 
         self.autosave_checkbox = QCheckBox("Save the story automatically")
@@ -75,6 +85,8 @@ class SettingsDialog(QDialog):
         self.autosave_minutes_spin.setValue(settings.autosave_minutes)
         self.autosave_minutes_spin.setEnabled(settings.autosave_enabled)
         self.autosave_checkbox.toggled.connect(self.autosave_minutes_spin.setEnabled)
+        set_tip(self.autosave_checkbox, "Save automatically", "Saves a story that has a file, every few minutes.")
+        set_tip(self.autosave_minutes_spin, "Every", "How often to save automatically.")
 
         form = QFormLayout()
         form.addRow("Editor font:", self.font_family_combo)
@@ -92,6 +104,9 @@ class SettingsDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
+        set_tip(buttons.button(QDialogButtonBox.StandardButton.Ok), "OK", "Keeps these settings.")
+        set_tip(buttons.button(QDialogButtonBox.StandardButton.Cancel), "Cancel", "Closes without changing anything.",
+                keys="Esc")
 
         layout = QVBoxLayout(self)
         layout.addLayout(form)

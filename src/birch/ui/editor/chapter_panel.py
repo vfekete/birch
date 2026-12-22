@@ -9,11 +9,12 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QListWidget,
     QListWidgetItem,
-    QMenu,
     QToolButton,
     QVBoxLayout,
     QWidget,
 )
+
+from birch.ui.tooltips import Menu, esc, kbd, note, tip, warning
 
 
 class ChapterList(QListWidget):
@@ -54,13 +55,19 @@ class ChapterPanel(QWidget):
         self.list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.list.customContextMenuRequested.connect(self._show_menu)
 
-        self.up_button = self._button("▲", "Move chapter up", lambda: self._move_selected(-1))
-        self.down_button = self._button("▼", "Move chapter down", lambda: self._move_selected(1))
-        self.duplicate_button = self._button("⧉", "Duplicate chapter",
+        self.up_button = self._button("▲", tip("Move the chapter up", "It swaps places with the chapter before.",
+                                               note("You can also drag chapters in the list.")),
+                                      lambda: self._move_selected(-1))
+        self.down_button = self._button("▼", tip("Move the chapter down", "It swaps places with the chapter after.",
+                                                 note("You can also drag chapters in the list.")),
+                                        lambda: self._move_selected(1))
+        self.duplicate_button = self._button("⧉", tip("Duplicate the chapter", "A copy of it, right after it."),
                                              lambda: self._emit_for_selected(self.duplicate_requested))
-        self.delete_button = self._button("✕", "Delete chapter",
+        self.delete_button = self._button("✕", tip("Delete the chapter", warning("Its text goes with it."),
+                                                   note("Undo brings it back.")),
                                           lambda: self._emit_for_selected(self.delete_requested))
-        self.new_button = self._button("+", "New chapter", self.new_chapter_requested.emit)
+        self.new_button = self._button("+", tip("New chapter", "Starts a chapter after the current one."),
+                                       self.new_chapter_requested.emit)
 
         buttons = QHBoxLayout()
         buttons.setContentsMargins(0, 0, 0, 0)
@@ -91,7 +98,9 @@ class ChapterPanel(QWidget):
             for title in titles:
                 self.list.addItem(QListWidgetItem(title))
         for row, words in enumerate(word_counts):
-            self.list.item(row).setToolTip(f"{words} words")
+            self.list.item(row).setToolTip(tip(esc(self.list.item(row).text()), f"{words} words",
+                                               f"{kbd('Click')} to go there · {kbd('drag')} to move it · "
+                                               f"{kbd('right-click')} for more"))
         self.list.setCurrentRow(current)
         self.list.blockSignals(False)
         self._update_buttons()
@@ -128,21 +137,27 @@ class ChapterPanel(QWidget):
         row = self.list.row(item) if item else -1
         if row >= 0:
             self.list.setCurrentRow(row)
-        menu = QMenu(self)
+        menu = Menu(self)
         entries = [
-            ("Cu&t chapter", self.cut_requested, row >= 0 and not self.read_only),
-            ("&Copy chapter", self.copy_requested, row >= 0),
-            ("&Paste chapter after", self.paste_requested, not self.read_only),
+            ("Cu&t chapter", self.cut_requested, row >= 0 and not self.read_only,
+             tip("Cut the chapter", "Takes the whole chapter out, to paste it elsewhere.")),
+            ("&Copy chapter", self.copy_requested, row >= 0,
+             tip("Copy the chapter", "Copies the whole chapter, to paste it elsewhere.")),
+            ("&Paste chapter after", self.paste_requested, not self.read_only,
+             tip("Paste the chapter", "Puts the cut or copied chapter after this one.")),
             None,
-            ("D&uplicate chapter", self.duplicate_requested, row >= 0 and not self.read_only),
-            ("&Delete chapter", self.delete_requested, row >= 0 and not self.read_only),
+            ("D&uplicate chapter", self.duplicate_requested, row >= 0 and not self.read_only,
+             tip("Duplicate the chapter", "A copy of it, right after it.")),
+            ("&Delete chapter", self.delete_requested, row >= 0 and not self.read_only,
+             tip("Delete the chapter", warning("Its text goes with it."), note("Undo brings it back."))),
         ]
         for entry in entries:
             if entry is None:
                 menu.addSeparator()
                 continue
-            text, signal, enabled = entry
+            text, signal, enabled, tooltip = entry
             action = QAction(text, menu)
+            action.setToolTip(tooltip)
             action.setEnabled(enabled)
             action.triggered.connect(lambda _checked=False, s=signal: s.emit(row))
             menu.addAction(action)

@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from birch.ui.editor import chapters
+from birch.ui.tooltips import describe_standard_menu, esc, note as italic, set_tip
 from birch.ui.editor.chapter_index import ChapterIndex, count_words, word_count_steps
 from birch.ui.editor.chapter_panel import ChapterPanel
 from birch.ui.editor.loading import load_steps, loading_plan, without_body_font
@@ -52,6 +53,44 @@ PENDING_SCROLL_MS = 1000
 LOAD_SHARE_CHUNKED = 900  # of 1000: reading in chunks, layout included
 LOAD_SHARE_IN_ONE_GO = 300  # of 1000: one setHtml() call; laying out follows
 PARAGRAPH_STYLES = (("Normal text", 0), ("Chapter heading", 1), ("Heading 2", 2), ("Heading 3", 3))
+
+ACTION_TIPS = {  # key: tooltip title, then its lines (the shortcut is added from the action)
+    "undo": ("Undo", "Takes back the last change."),
+    "redo": ("Redo", "Does again what Undo took back."),
+    "cut": ("Cut", "Moves the selected text to the clipboard."),
+    "copy": ("Copy", "Copies the selected text to the clipboard."),
+    "paste": ("Paste", "Puts the clipboard's text at the cursor."),
+    "duplicate": ("Duplicate", "Copies the selection, or the current paragraph, right after itself."),
+    "delete": ("Delete", "Removes the selected text."),
+    "select_all": ("Select all", "Selects the whole manuscript."),
+    "find": ("Find", "Searches the manuscript; the results list every chapter they are in."),
+    "replace": ("Replace", "Finds text and replaces it, one by one or all at once."),
+    "bold": ("Bold", "Bold text from here, or for the selection."),
+    "italic": ("Italic", "Italic text from here, or for the selection."),
+    "underline": ("Underline", "Underlined text from here, or for the selection."),
+    "style_0": ("Normal text", "Makes the paragraph ordinary body text."),
+    "style_1": ("Chapter heading", "Makes the paragraph a chapter title:",
+                "a new chapter starts here (it is listed on the left)."),
+    "style_2": ("Heading 2", "A heading inside a chapter (a part or a section)."),
+    "style_3": ("Heading 3", "A smaller heading inside a chapter."),
+    "add_translation": ("Add a translation", "Write this book in another language,",
+                        "in an editor beside the original.",
+                        "<i>Scrolling stays in step chapter by chapter.</i>"),
+    "new_chapter": ("New chapter", "Starts a chapter after the current one,", "with a heading to type its title."),
+    "scene_break": ("Scene break", "Inserts a centred ornament between two scenes."),
+    "zoom_in": ("Zoom in", "Bigger text on screen.", "<i>Printing and export are not affected.</i>"),
+    "zoom_out": ("Zoom out", "Smaller text on screen.", "<i>Printing and export are not affected.</i>"),
+    "zoom_reset": ("Reset zoom", "Back to 100 %."),
+    "translate": ("Translate the selection", "Shows the selected text in another language.",
+                  "<i>Only the selected text is sent to the translation service.</i>"),
+    "page_view": ("Page view", "Shows the text on pages with margins, as it will be printed.",
+                  "<i>Zoom out to see several pages side by side.</i>"),
+    "add_note": ("Add a note", "A note on the selected text: a title, your thoughts,",
+                 "and links to characters, places and other cards."),
+    "story_check": ("Story check", "Who is mentioned where, who met whom when,",
+                    "who knows what, and warnings.",
+                    "<i>Rule-based and offline: nothing leaves the computer.</i>"),
+}
 
 
 def layout_steps(document: QTextDocument, until: int) -> Steps:
@@ -251,8 +290,8 @@ class ChaptersView(QWidget):
             action.setShortcut(shortcut)
             action.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
         action.setCheckable(checkable)
-        if tooltip:
-            action.setToolTip(tooltip)
+        title, *lines = ACTION_TIPS.get(key, (tooltip or text.replace("&", "").rstrip("…"),))
+        set_tip(action, title, *lines)
         action.triggered.connect(slot)
         self.actions[key] = action
         return action
@@ -303,7 +342,8 @@ class ChaptersView(QWidget):
             toolbar.addAction(self.actions[key])
         toolbar.addSeparator()
         self.style_combo = QComboBox()
-        self.style_combo.setToolTip("Paragraph style (Ctrl+Alt+0…3)")
+        set_tip(self.style_combo, "Paragraph style", "Normal text, a chapter heading or a smaller heading.",
+                keys="Ctrl+Alt+0…3")
         for text, level in PARAGRAPH_STYLES:
             self.style_combo.addItem(text, level)
         self.style_combo.activated.connect(
@@ -341,6 +381,8 @@ class ChaptersView(QWidget):
         self.editor.zoom_changed.connect(self._update_zoom_actions)
         self._update_zoom_actions(self.editor.zoom_percent)
         self.actions["zoom_reset"].setText("100 %")
+        self.editor.zoom_changed.connect(lambda percent: set_tip(
+            self.actions["zoom_reset"], "Zoom", f"The text is at {percent} %; click to go back to 100 %."))
         self.actions["zoom_reset"].setProperty("overview_name", "Reset zoom")  # see shortcuts_dialog
         return toolbar
 
@@ -1137,6 +1179,7 @@ class ChaptersView(QWidget):
         """The editor's own menu, with spelling suggestions on top for a misspelled word and
         Translate when text is selected. Suggestions arrive while the menu is open."""
         menu = self.editor.createStandardContextMenu()
+        describe_standard_menu(menu)
         first = menu.actions()[0] if menu.actions() else None
         misspelling = None if self.read_only else self.spelling.misspelling_at(self.document, position)
         if misspelling is not None:
@@ -1144,8 +1187,12 @@ class ChaptersView(QWidget):
             waiting.setEnabled(False)
             menu.insertAction(first, waiting)
             add = QAction(f"Add “{misspelling.word}” to the dictionary", menu)
+            set_tip(add, "Add to the dictionary", f"“{esc(misspelling.word)}” is never marked as misspelled again,",
+                    "in any story.")
             add.triggered.connect(lambda: self.spelling.add_to_dictionary(misspelling.word))
             ignore = QAction(f"Ignore “{misspelling.word}”", menu)
+            set_tip(ignore, "Ignore", f"“{esc(misspelling.word)}” isn't marked as misspelled",
+                    italic("until Birch is closed."))
             ignore.triggered.connect(lambda: self.spelling.ignore(misspelling.word))
             menu.insertAction(first, add)
             menu.insertAction(first, ignore)
@@ -1153,6 +1200,7 @@ class ChaptersView(QWidget):
 
             def add_suggestion(word: str) -> None:
                 action = QAction(word, menu)
+                set_tip(action, "Spelling suggestion", f"Replaces “{esc(misspelling.word)}” with “{esc(word)}”.")
                 font = action.font()
                 font.setBold(True)
                 action.setFont(font)
@@ -1172,10 +1220,12 @@ class ChaptersView(QWidget):
         if note_id is not None:
             note = self.notes_panel.story.note(note_id)
             open_note = QAction(f"Open note: {(note.title if note else '') or 'Untitled note'}", menu)
+            set_tip(open_note, "Open the note", "Shows the note on this passage in the Notes tab.")
             open_note.triggered.connect(lambda: self.open_note(note_id))
             menu.insertAction(first, open_note)
         add_note = QAction("Add &note…", menu)
         add_note.setShortcut(self.actions["add_note"].shortcut())
+        add_note.setToolTip(self.actions["add_note"].toolTip())
         add_note.setEnabled(not self.read_only and self.note_range_at(position) is not None)
         add_note.triggered.connect(lambda: self.add_note(position))
         menu.insertAction(first, add_note)
@@ -1185,6 +1235,7 @@ class ChaptersView(QWidget):
         if entity_id is not None:
             _key, entity = self.story_check.story.find(entity_id)
             open_card = QAction(f"Open card: {entity.name or 'Unnamed'}", menu)
+            set_tip(open_card, "Open the card", f"Shows {esc(entity.name or 'Unnamed')} on its board.")
             open_card.triggered.connect(lambda: self.open_requested.emit(entity_id))
             menu.insertAction(first, open_card)
             menu.insertSeparator(first)
@@ -1197,6 +1248,7 @@ class ChaptersView(QWidget):
         menu.deleteLater()
 
     def exec_menu(self, menu: QMenu, global_position) -> None:
+        menu.setToolTipsVisible(True)
         menu.exec(global_position)  # its own method so tests can run the menu without a modal loop
 
     def replace_range(self, start: int, length: int, text: str) -> None:
@@ -1206,3 +1258,4 @@ class ChaptersView(QWidget):
         cursor.setPosition(start)
         cursor.setPosition(start + length, QTextCursor.MoveMode.KeepAnchor)
         cursor.insertText(text)
+

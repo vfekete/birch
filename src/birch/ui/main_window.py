@@ -45,6 +45,7 @@ from birch.services.dictionaries import LANGUAGES, DictionaryDownload, Language,
 from birch.services.translate import MYMEMORY, SERVICE_HOSTS, Translator
 from birch.ui.tasks import Waiter
 from birch.ui.translate_popup import TranslationPopup
+from birch.ui.tooltips import esc, kbd, note, set_tip, show_menu_tips
 from birch.ui.theme import THEME_LABELS, apply_theme, is_dark
 
 SECTION_LIST_SIDE_PADDING = 10
@@ -99,7 +100,7 @@ def section_status(key: str, story: Story) -> str:
         return text
     if key == "timeline":
         timeline = current_timeline(story)
-        lanes = len({node.lane for node in timeline.nodes})
+        lanes = len({node.lane for node in timeline.children(None)})
         variants = f" (1 of {len(story.timelines)} variants)" if len(story.timelines) > 1 else ""
         return (f"“{timeline.name}”{variants} · {plural(len(timeline.nodes), 'box', 'boxes')} on "
                 f"{plural(lanes, 'lane')} · {plural(len(timeline.edges), 'link')} · in {timeline.unit}s")
@@ -146,7 +147,8 @@ class MainWindow(QMainWindow):
         self.statusBar().addWidget(self.context_label, 1)
         self.chapters_view.status_changed.connect(self._chapters_status_changed)
         self.read_only_label = self._status_segment("<b>Read-only</b>")
-        self.read_only_label.setToolTip("File → Read-only to edit; Save As makes an editable copy")
+        set_tip(self.read_only_label, "Read-only", f"{kbd('File → Read-only')} to edit again;",
+                f"{kbd('Save As')} makes an editable copy.")
         self.read_only_label.hide()
         self.statusBar().addPermanentWidget(self.read_only_label)
         self.spelling_label = self._status_segment()
@@ -314,7 +316,6 @@ class MainWindow(QMainWindow):
         self.open_action = self._add_action(file_menu, "&Open…", QKeySequence.StandardKey.Open, self.open_story)
         self.open_read_only_action = self._add_action(file_menu, "Open &read-only…", QKeySequence(),
                                                       lambda: self.open_story(read_only=True))
-        self.open_read_only_action.setToolTip("Look at a story without any risk of changing it")
         self.recent_menu = file_menu.addMenu("Open &Recent")
         self.recent_menu.aboutToShow.connect(self._fill_recent_menu)
         file_menu.addSeparator()
@@ -323,8 +324,6 @@ class MainWindow(QMainWindow):
             file_menu, "Save &As…", QKeySequence.StandardKey.SaveAs, self.save_story_as
         )
         self.read_only_action = QAction("Read-&only", self, checkable=True)
-        self.read_only_action.setToolTip("Nothing can be changed and the file is never written; "
-                                         "Save As makes an editable copy")
         self.read_only_action.triggered.connect(self.set_read_only)
         file_menu.addAction(self.read_only_action)
         file_menu.addSeparator()
@@ -363,7 +362,6 @@ class MainWindow(QMainWindow):
         self.chapters_view.page_view_toggled.connect(self._set_page_view)
         self.zen_action = QAction("&Zen mode", self, checkable=True)
         self.zen_action.setShortcut("Ctrl+Alt+Z")
-        self.zen_action.setToolTip("Only the text, its toolbar, the menus and the status bar (Ctrl+Alt+Z)")
         self.zen_action.toggled.connect(self.set_zen)
         view_menu.addAction(self.zen_action)
         self.chapters_view.zen_exit_requested.connect(lambda: self.zen_action.setChecked(False))
@@ -399,6 +397,39 @@ class MainWindow(QMainWindow):
         about_action.triggered.connect(self.show_about)
         help_menu.addAction(about_action)
 
+        set_tip(self.new_action, "New story", "Starts an empty story.",
+                note("You are asked to save the current one first if it has changes."))
+        set_tip(self.open_action, "Open a story", f"Opens a {FILE_EXTENSION} file.")
+        set_tip(self.open_read_only_action, "Open a story read-only",
+                "Look at a story without any risk of changing it:",
+                "nothing can be edited and the file is never written.")
+        self.recent_menu.menuAction().setToolTip("Stories you opened lately")
+        set_tip(self.save_action, "Save", "Writes the story to its file.",
+                note("A new story asks where to save it."))
+        set_tip(self.save_as_action, "Save as", "Writes the story to another file and goes on there.",
+                note("From a read-only story this makes an editable copy."))
+        set_tip(self.read_only_action, "Read-only",
+                "Nothing can be changed and the file is never written.",
+                f"{kbd('Save As')} makes an editable copy.")
+        for export_format in FORMATS:
+            set_tip(self.export_actions[export_format.key], f"Export as {export_format.label}",
+                    f"Writes the manuscript to a {export_format.extension} file.",
+                    note("Only the text: boards, notes and timelines stay in the story."))
+        set_tip(quit_action, f"Quit {APP_NAME}", note("Asks to save unsaved changes first."))
+        set_tip(self.zen_action, "Zen mode", "Only the text, its toolbar, the menus and the status bar.",
+                "The same shortcut leaves it, and so do Find, notes and the Story check.")
+        theme_tips = {THEME_SYSTEM: "Light or dark, as your desktop is set",
+                      THEME_LIGHT: "Always light", THEME_DARK: "Always dark, easy on the eyes at night"}
+        for theme, action in self.theme_actions.items():
+            set_tip(action, f"Theme: {THEME_LABELS[theme]}", theme_tips[theme])
+        set_tip(self.toggle_night_action, "Toggle night mode", "Switches between the light and the dark theme.")
+        set_tip(settings_action, "Settings", "Editor font, chapter delimiters, scrolling, page view,",
+                "the translation service and automatic saving.")
+        set_tip(self.shortcuts_action, "Keyboard shortcuts", "Every shortcut of Birch on one page.")
+        set_tip(about_action, f"About {APP_NAME}", "Version, author and licence.")
+        self.spelling_menu.menuAction().setToolTip("The language the manuscript is spell-checked in")
+        show_menu_tips(self.menuBar())
+
     def _create_page_format_menu(self, menu) -> None:
         """Paper or book size of the story: page view, PDF, ODT and DOCX use it."""
         self.page_format_menu = menu
@@ -410,6 +441,8 @@ class MainWindow(QMainWindow):
                 region = paper.region
                 menu.addSection(region)
             action = QAction(paper.label, self, checkable=True)
+            set_tip(action, f"Page size: {esc(paper.label)}", "Used by the page view and by PDF, ODT and DOCX export.",
+                    note("Saved with the story."))
             action.triggered.connect(lambda _checked=False, key=paper.key: self.choose_page_format(key))
             group.addAction(action)
             menu.addAction(action)
@@ -629,11 +662,13 @@ class MainWindow(QMainWindow):
         recent = self.settings.recent_files
         for path in recent:
             action = self.recent_menu.addAction(path)
+            set_tip(action, "Open this story", esc(path))
             action.triggered.connect(lambda _checked=False, chosen=path: self._open_recent(chosen))
         if not recent:
             self.recent_menu.addAction("No recent stories").setEnabled(False)
         self.recent_menu.addSeparator()
         clear = self.recent_menu.addAction("Clear list")
+        set_tip(clear, "Clear the list", "Forgets the recent stories; the files stay where they are.")
         clear.setEnabled(bool(recent))
         clear.triggered.connect(self.settings.clear_recent_files)
 
@@ -706,6 +741,14 @@ class MainWindow(QMainWindow):
                                    for item in LANGUAGES]
         for code, label in choices:
             action = self.spelling_menu.addAction(label)
+            if not code:
+                set_tip(action, "Spelling off", "No red underlines in the manuscript.")
+            elif label.endswith("(download…)"):
+                set_tip(action, f"Spell-check in {esc(label.removesuffix(' (download…)'))}",
+                        "Downloads the dictionary first (LibreOffice dictionaries).",
+                        note("Saved with the story, and the default for new stories."))
+            else:
+                set_tip(action, f"Spell-check in {esc(label)}", note("Saved with the story, and the default for new stories."))
             action.setCheckable(True)
             action.setChecked(code == current)
             group.addAction(action)
@@ -774,6 +817,8 @@ class MainWindow(QMainWindow):
                           "not who you are.\n\nContinue?",
                           QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel, self)
         remember = QCheckBox("Don't ask again")
+        set_tip(remember, "Don't ask again", "Translate from now on without this question.",
+                note("Tools → Settings changes the translation service."))
         box.setCheckBox(remember)
         if box.exec() != QMessageBox.StandardButton.Ok:
             return False
