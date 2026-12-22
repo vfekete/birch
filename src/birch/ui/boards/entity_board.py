@@ -35,10 +35,9 @@ from birch.ui.theme import selected_fill
 if TYPE_CHECKING:
     from birch.ui.boards.entity_form import EntityForm
 
-CARD_SIZE = QSize(250, 142)  # with a line for its group marks at the bottom
+CARD_SIZE = QSize(250, 178)  # about four lines of text, and one for its group marks at the bottom
 CARD_PADDING = 10
 CARD_PICTURE_SIDE = 56
-CARD_BODY_LINES = 2
 ID_ROLE = Qt.ItemDataRole.UserRole
 CARD_ROLE = Qt.ItemDataRole.UserRole + 1
 
@@ -65,25 +64,31 @@ def seed_color(seed: str) -> QColor:
 
 
 def elided_lines(text: str, font: QFont, width: int, max_lines: int) -> list[str]:
-    """Word-wrapped lines of text; the last one ends with … when text doesn't fit."""
-    text = " ".join(text.split())
-    if not text:
-        return []
-    layout = QTextLayout(text, font)
-    layout.beginLayout()
-    lines = []
-    while len(lines) < max_lines:
-        line = layout.createLine()
-        if not line.isValid():
+    """Word-wrapped lines of text, its own line breaks kept (empty lines aren't); … ends it when it doesn't fit."""
+    lines: list[str] = []
+    rests: list[str] = []  # each line with everything after it in its paragraph
+    for paragraph in (" ".join(line.split()) for line in text.splitlines()):
+        if not paragraph:
+            continue
+        layout = QTextLayout(paragraph, font)
+        layout.beginLayout()
+        while len(lines) <= max_lines:  # one more than fits tells that text is left
+            line = layout.createLine()
+            if not line.isValid():
+                break
+            line.setLineWidth(width)
+            start = line.textStart()
+            lines.append(paragraph[start:start + line.textLength()].rstrip())
+            rests.append(paragraph[start:])
+        layout.endLayout()
+        if len(lines) > max_lines:
             break
-        line.setLineWidth(width)
-        lines.append((line.textStart(), line.textLength()))
-    layout.endLayout()
-    result = [text[start:start + length].rstrip() for start, length in lines]
-    last_start, last_length = lines[-1]
-    if last_start + last_length < len(text):
-        result[-1] = QFontMetrics(font).elidedText(text[last_start:] + " …", Qt.TextElideMode.ElideRight, width)
-    return result
+    if len(lines) <= max_lines:
+        return lines
+    if max_lines < 1:
+        return []
+    last = QFontMetrics(font).elidedText(rests[max_lines - 1] + " …", Qt.TextElideMode.ElideRight, width)
+    return [*lines[:max_lines - 1], last]
 
 
 class CardDelegate(QStyledItemDelegate):
@@ -132,7 +137,8 @@ class CardDelegate(QStyledItemDelegate):
 
         painter.setPen(palette.color(palette.ColorRole.Text))
         top = picture.bottom() + 6
-        for line in elided_lines(card.body, option.font, inner.width(), CARD_BODY_LINES):
+        bottom = inner.bottom() - (MARK_SIZE + 4 if card.marks else 0)
+        for line in elided_lines(card.body, option.font, inner.width(), (bottom - top) // metrics.height()):
             painter.drawText(QRect(inner.left(), top, inner.width(), metrics.height()), Qt.AlignmentFlag.AlignLeft, line)
             top += metrics.height()
         if card.marks:
