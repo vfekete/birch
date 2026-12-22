@@ -2,6 +2,12 @@
 
 Follows [semantic versioning](https://semver.org).
 
+## 1.12.1 — Line breaks on the cards
+- Cards keep the line breaks of the text they show (a character's Nature,
+  a place's description…) instead of running it into one line, and end
+  with … when there is more than fits.
+- Cards are a little taller: about four lines of text instead of two.
+
 ## 1.12.0 — Framing card pictures
 - Choosing a card picture (or **Use as card picture** in a gallery) opens a
   small window with the picture under a square: drag to move it, zoom with
