@@ -27,6 +27,7 @@ from birch.export import FORMATS, ExportError, format_by_key, with_extension
 from birch.export.process import ExportProcess
 from birch.export.writers import check_writable
 from birch.ui.boards.characters_view import CharactersView
+from birch.ui.boards.groups import style_of
 from birch.ui.boards.events_board import EventsBoard
 from birch.ui.boards.inspirations_board import InspirationsBoard
 from birch.ui.boards.objects_board import ObjectsBoard
@@ -81,7 +82,16 @@ def plural(count: int, word: str, words: str = "") -> str:
 
 
 def section_status(key: str, story: Story) -> str:
-    """One line about a board's contents, for the status bar."""
+    """One line about a board's contents (and its groups), for the status bar."""
+    text = _contents_status(key, story)
+    groups = story.groups_of_kind(key)
+    if groups:
+        style = style_of(key)
+        text += f" · {plural(len(groups), style.noun, style.plural)}"
+    return text
+
+
+def _contents_status(key: str, story: Story) -> str:
     if key == "characters":
         return f"{plural(len(story.characters), 'character')} · {plural(len(story.relationships), 'relationship')}"
     if key == "places":

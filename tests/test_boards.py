@@ -8,6 +8,7 @@ from birch.model import (Character, Event, GalleryPicture, Inspiration, Note, Pl
                          TimelineNode)
 from birch.model.story import Story
 from birch.storage.birch_file import load_story, save_story
+from birch.ui.boards.entity_board import CARD_ROLE
 from birch.ui.boards.events_board import SHOW_UNUSED, SHOW_USED, EventsBoard
 from birch.ui.boards.fields import parse_tags
 from birch.ui.boards.inspirations_board import InspirationsBoard, link_url
@@ -75,7 +76,9 @@ def test_place_and_inspiration_pictures_are_saved(tmp_path):
     save_story(story, tmp_path / "s.birch")
     loaded = load_story(tmp_path / "s.birch")
     assert loaded.pictures == {"cafe.jpg": b"jpeg", "rain.png": b"png"}
-    assert loaded.inspirations[0].tags == ["mood"]
+    assert loaded.inspirations[0].tags == []  # tags became themes
+    [theme] = loaded.groups_of_kind("inspirations")
+    assert theme.name == "mood" and theme.member_ids == [loaded.inspirations[0].id]
     assert loaded.events[1].used is True
 
 
@@ -222,21 +225,22 @@ def test_event_search_finds_place_and_character_names(qtbot):
 
 # --- inspirations --------------------------------------------------------------------
 
-def test_inspiration_tags_and_link(qtbot, monkeypatch):
+def test_inspiration_themes_and_link(qtbot, monkeypatch):
     story = sample_story()
+    story.tags_to_groups()
     board = make_board(qtbot, InspirationsBoard, story)
     form = board.inspiration_form
-    assert form.tags_field.text() == "mood"
-    form.tags_field.setText("mood, winter")
-    form.tags_field.textEdited.emit("mood, winter")
-    assert story.inspirations[0].tags == ["mood", "winter"]
-    assert board.card(story.inspirations[0]).subtitle == "#mood #winter"
+    assert [chip.text() for chip in board.group_bar.chips.values()] == ["mood  1"]
+    winter = story.add_group("inspirations", "winter", member_ids=[story.inspirations[0].id])
+    board.refresh()
+    assert [mark[2] for mark in board.card_list.item(0).data(CARD_ROLE).marks] == ["mood", "winter"]
+    assert winter.color != story.groups[0].color  # each its own colour
     opened = []
     monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(url) or True)
     form.open_link_button.click()
     assert opened == [QUrl("http://example.com/rain")]
     assert link_url("  ").isEmpty()
-    board.filter_edit.setText("#winter")
+    board.filter_edit.setText("winter")  # a theme's name finds its cards
     assert not board.card_list.item(0).isHidden()
 
 

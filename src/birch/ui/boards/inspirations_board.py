@@ -33,7 +33,6 @@ class InspirationForm(EntityForm):
         super().__init__("inspiration", parent)
         self.add_picture()
         self.title_edit = self.line_edit("title", "A few words to recognise it by")
-        self.tags_field = self.tags_edit("tags")
         self.link_edit = self.line_edit("link", "A web address or a file, optional")
         self.open_link_button = QPushButton("Open")
         set_tip(self.open_link_button, "Open the link", "In your browser, or the file in its viewer.")
@@ -44,7 +43,6 @@ class InspirationForm(EntityForm):
         link_row.addWidget(self.open_link_button)
         self.notes_edit = self.text_edit("notes", "The idea, a quote, what it reminds you of…", minimum=200)
         self.fields.addRow("Title", self.title_edit)
-        self.fields.addRow("Tags", self.tags_field)
         self.fields.addRow("Link", link_row)
         self.fields.addRow("Notes", self.notes_edit)
         self.add_gallery()
@@ -68,7 +66,7 @@ class InspirationForm(EntityForm):
         self.show_entity(None)
 
     def card_for(self, inspiration: Inspiration) -> Card:
-        parts = [" ".join(f"#{tag}" for tag in inspiration.tags)] if inspiration.tags else []
+        parts = []  # its themes show as marks (see EntityBoard._fill_item)
         _key, promoted = self.story.find(inspiration.promoted_to)
         if promoted is not None:
             parts.append(f"→ {display_name(getattr(promoted, 'name', '') or getattr(promoted, 'title', ''))}")
@@ -117,8 +115,7 @@ class InspirationsBoard(EntityBoard):
         self.story.remove_inspiration(inspiration.id)
 
     def search_text(self, inspiration: Inspiration) -> str:
-        return " ".join((inspiration.title, inspiration.notes, inspiration.link, *inspiration.tags,
-                         *(f"#{tag}" for tag in inspiration.tags)))
+        return " ".join((inspiration.title, inspiration.notes, inspiration.link))
 
     def promote(self, kind: str):
         """Makes a character, place, technology, object or event from the selected inspiration and shows it."""

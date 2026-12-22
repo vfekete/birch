@@ -296,6 +296,7 @@ def main() -> None:
     output = Path(sys.argv[1]) if len(sys.argv) > 1 else OUTPUT
     output.parent.mkdir(parents=True, exist_ok=True)
     story = build_story()
+    story.tags_to_groups()  # inspiration tags are themes (groups) since 1.11
     save_story(story, output)
     backup = output.with_name(output.name + ".bak")
     backup.unlink(missing_ok=True)  # save_story keeps the previous file; not wanted here
