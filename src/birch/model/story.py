@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from birch.model.entities import Character, Event, GalleryPicture, Inspiration, Note, Place, Relationship, StoryObject, Technology
+from birch.model.entities import (Character, EntityGroup, Event, GalleryPicture, Inspiration, Note, Place, Relationship,
+                                  StoryObject, Technology)
 from birch.model.serialization import from_dict, to_dict
 from birch.model.timeline import Timeline
 
@@ -17,7 +18,12 @@ ENTITY_TYPES = {
     "inspirations": Inspiration,
     "relationships": Relationship,
     "notes": Note,
+    "groups": EntityGroup,
 }
+BOARD_LISTS = ("characters", "places", "technologies", "objects", "events", "inspirations")
+# A distinct colour for each new group of a board, in this order (see Story.next_group_color).
+GROUP_COLORS = ("#d0453a", "#2f7fd0", "#3a9a4a", "#c98a12", "#8a4fc4", "#1a9e9e", "#d0458f", "#6b7a1e",
+                "#7a5230", "#4a5bd0")
 WITH_GALLERY = ("characters", "places", "technologies", "objects", "inspirations")
 
 
@@ -33,6 +39,7 @@ class Story:
     inspirations: list[Inspiration] = field(default_factory=list)
     relationships: list[Relationship] = field(default_factory=list)
     notes: list[Note] = field(default_factory=list)
+    groups: list[EntityGroup] = field(default_factory=list)
     timelines: list[Timeline] = field(default_factory=lambda: [Timeline()])
     document_settings: dict = field(default_factory=dict)
     pictures: dict[str, bytes] = field(default_factory=dict)  # file name -> image bytes
@@ -54,6 +61,38 @@ class Story:
                 if item.id == entity_id:
                     return key, item
         return None, None
+
+    def groups_of_kind(self, kind: str) -> list[EntityGroup]:
+        return [group for group in self.groups if group.kind == kind]
+
+    def groups_of(self, entity_id: str) -> list[EntityGroup]:
+        return [group for group in self.groups if entity_id in group.member_ids]
+
+    def group(self, group_id: str | None) -> EntityGroup | None:
+        return next((group for group in self.groups if group.id == group_id), None)
+
+    def next_group_color(self, kind: str) -> str:
+        """The first colour no group of this board has yet (then they repeat)."""
+        used = [group.color.casefold() for group in self.groups_of_kind(kind)]
+        free = [color for color in GROUP_COLORS if color not in used]
+        return free[0] if free else GROUP_COLORS[len(used) % len(GROUP_COLORS)]
+
+    def add_group(self, kind: str, name: str, purpose: str = "", color: str = "",
+                  member_ids: list[str] | None = None) -> EntityGroup:
+        group = EntityGroup(kind=kind, name=name, purpose=purpose, color=color or self.next_group_color(kind),
+                            member_ids=list(member_ids or []))
+        self.groups.append(group)
+        return group
+
+    def remove_group(self, group_id: str) -> None:
+        """The group goes; its members stay."""
+        self.groups = [group for group in self.groups if group.id != group_id]
+
+    def set_member(self, group: EntityGroup, entity_id: str, member: bool) -> None:
+        if member and entity_id not in group.member_ids:
+            group.member_ids.append(entity_id)
+        elif not member:
+            group.member_ids = [item for item in group.member_ids if item != entity_id]
 
     def relationships_of(self, character_id: str) -> list[Relationship]:
         return [item for item in self.relationships if item.involves(character_id)]
@@ -115,6 +154,9 @@ class Story:
         """Drops what pointed at a removed entity: its picture, promotion marks and note links."""
         if removed is None:
             return
+        for group in self.groups:
+            if removed.id in group.member_ids:
+                group.member_ids = [item for item in group.member_ids if item != removed.id]
         for note in self.notes:
             for key in ("character_ids", "place_ids", "technology_ids", "object_ids", "event_ids", "inspiration_ids"):
                 setattr(note, key, [item for item in getattr(note, key) if item != removed.id])
@@ -140,6 +182,18 @@ class Story:
         for key, item_type in ENTITY_TYPES.items():
             nested = {"gallery": GalleryPicture} if key in WITH_GALLERY else None
             setattr(self, key, [from_dict(item_type, item, nested) for item in data.get(key, [])])
+        self.tags_to_groups()
+
+    def tags_to_groups(self) -> None:
+        """Inspiration tags (before 1.11) become themes: one group per tag, the same tag in any case."""
+        by_name: dict[str, EntityGroup] = {group.name.casefold(): group for group in self.groups_of_kind("inspirations")}
+        for inspiration in self.inspirations:
+            for tag in inspiration.tags:
+                group = by_name.get(tag.casefold())
+                if group is None:
+                    group = by_name[tag.casefold()] = self.add_group("inspirations", tag)
+                self.set_member(group, inspiration.id, True)
+            inspiration.tags = []
 
     def timelines_to_list(self) -> list[dict]:
         return [timeline.to_dict() for timeline in self.timelines]

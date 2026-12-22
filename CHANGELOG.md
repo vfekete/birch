@@ -2,6 +2,29 @@
 
 Follows [semantic versioning](https://semver.org).
 
+## 1.11.0 — Groups on the boards
+- Every board can group its cards, in groups you make and name yourself
+  (nothing is predefined), each named and marked after what the board
+  holds: **circles** of characters (a ring), **regions** of places (a map
+  pin), **fields** of technology (a gear), **collections** of objects (a
+  box), **threads** of events (a bead on a thread), **themes** of
+  inspirations (a spark).
+- A group has a name, an optional purpose (shown in its tooltip) and its
+  own colour; each new one gets a colour no other group of that board has.
+- A card can be in any number of groups. Its groups show as a band of
+  their colours down its left edge and as marks with names at its bottom.
+- The bar above the cards lists the groups with how many cards each has:
+  click one to show only its cards, Ctrl+click to show several, "Show all"
+  to see everything again; double-click or right-click to edit or delete
+  it (its cards stay). Typing a group's name in Filter finds its cards.
+- Put a card in or take it out: in its form (the row of chips with ✕ and
+  "Add to…"), by right-clicking the card (tick its groups, or make a new
+  one with it), or by dragging the card onto a group in the bar.
+- Inspiration tags became themes: older stories open with one theme per
+  tag, holding the inspirations that had it; the Tags field is gone.
+- Stored in `entities.json` as `groups` (kind, name, purpose, colour,
+  members); older files open as before.
+
 ## 1.10.0 — Timeline groups
 - A timeline box can hold boxes: start with the big steps of the story,
   then break one down. Right-click a box → **Add a box inside** (or the

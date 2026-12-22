@@ -422,6 +422,7 @@ def main() -> None:
     output = Path(sys.argv[2]) if len(sys.argv) > 2 else OUTPUT
     output.parent.mkdir(parents=True, exist_ok=True)
     story = build_story(text)
+    story.tags_to_groups()  # inspiration tags are themes (groups) since 1.11
     save_story(story, output)
     output.with_name(output.name + ".bak").unlink(missing_ok=True)
     print(f"Wrote {output} ({output.stat().st_size // 1024} KiB): {len(story.characters)} characters, "

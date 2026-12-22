@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QMimeData, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QKeyEvent, QPainter, QPainterPath, QPen, QPixmap, QTextLayout
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -26,14 +26,16 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from birch.ui.tooltips import esc, note, set_tip, tip
+from birch.ui.boards.groups import (ENTITY_MIME, MARK_SIZE, GroupBar, GroupDialog, GroupsField, mark_icon,
+                                    paint_mark, style_of)
+from birch.ui.tooltips import Menu, esc, kbd, set_tip, tip
 from birch.model.story import Story
 from birch.ui.theme import selected_fill
 
 if TYPE_CHECKING:
     from birch.ui.boards.entity_form import EntityForm
 
-CARD_SIZE = QSize(250, 124)
+CARD_SIZE = QSize(250, 142)  # with a line for its group marks at the bottom
 CARD_PADDING = 10
 CARD_PICTURE_SIDE = 56
 CARD_BODY_LINES = 2
@@ -48,6 +50,7 @@ class Card:
     body: str = ""
     pixmap: QPixmap | None = None
     color_seed: str = ""
+    marks: list = field(default_factory=list)  # (shape, colour, name) of each group the card is in
 
 
 def initials(name: str) -> str:
@@ -132,7 +135,36 @@ class CardDelegate(QStyledItemDelegate):
         for line in elided_lines(card.body, option.font, inner.width(), CARD_BODY_LINES):
             painter.drawText(QRect(inner.left(), top, inner.width(), metrics.height()), Qt.AlignmentFlag.AlignLeft, line)
             top += metrics.height()
+        if card.marks:
+            draw_marks(painter, frame, inner, card.marks, option.font, palette)
         painter.restore()
+
+
+def draw_marks(painter: QPainter, frame: QRectF, inner: QRect, marks: list, font: QFont, palette) -> None:
+    """A card's groups: a band of their colours down its left edge, and their marks and names at the bottom."""
+    band = QRectF(frame.left() + 1, frame.top() + 8, 4, frame.height() - 16)
+    step = band.height() / len(marks)
+    for index, (_shape, color, _name) in enumerate(marks):
+        painter.fillRect(QRectF(band.left(), band.top() + index * step, band.width(), step), QColor(color))
+    small = QFont(font)
+    small.setPointSizeF(font.pointSizeF() * 0.85)
+    painter.setFont(small)
+    metrics = QFontMetrics(small)
+    y = inner.bottom() - MARK_SIZE
+    x, right = inner.left(), inner.right()
+    for index, (shape, color, name) in enumerate(marks):
+        rest = len(marks) - index
+        width = MARK_SIZE + 3 + metrics.horizontalAdvance(name) + 8
+        more = f"+{rest}"
+        if x + width > right and index:  # no room: say how many more
+            painter.setPen(palette.color(palette.ColorRole.PlaceholderText))
+            painter.drawText(QRect(x, y - 1, right - x, MARK_SIZE + 2), Qt.AlignmentFlag.AlignVCenter, more)
+            break
+        paint_mark(painter, QRectF(x, y, MARK_SIZE, MARK_SIZE), shape, QColor(color))
+        painter.setPen(palette.color(palette.ColorRole.Text))
+        text = metrics.elidedText(name, Qt.TextElideMode.ElideRight, max(right - x - MARK_SIZE - 3, 10))
+        painter.drawText(QRect(x + MARK_SIZE + 3, y - 1, right - x, MARK_SIZE + 2), Qt.AlignmentFlag.AlignVCenter, text)
+        x += width
 
 
 def draw_picture(painter: QPainter, rect: QRect, card: Card) -> None:
@@ -164,9 +196,11 @@ class CardList(QListWidget):
 
     insert_pressed = Signal()
     delete_pressed = Signal()
+    menu_requested = Signal(object, object)  # the item under the mouse (or None), global position
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.kind = ""  # the board's story list, for dragged cards (see groups.ENTITY_MIME)
         self.setViewMode(QListView.ViewMode.IconMode)
         self.setResizeMode(QListView.ResizeMode.Adjust)
         self.setMovement(QListView.Movement.Static)
@@ -175,6 +209,20 @@ class CardList(QListWidget):
         self.setSpacing(4)
         self.setSelectionMode(QListWidget.SelectionMode.SingleSelection)
         self.setItemDelegate(CardDelegate(self))
+        self.setDragEnabled(True)  # onto a group's chip
+        self.setDragDropMode(QListWidget.DragDropMode.DragOnly)
+
+    def mimeData(self, items) -> QMimeData:  # noqa: N802 (Qt's name)
+        mime = QMimeData()
+        if items:
+            mime.setData(ENTITY_MIME, f"{self.kind}:{items[0].data(ID_ROLE)}".encode())
+        return mime
+
+    def mimeTypes(self) -> list[str]:  # noqa: N802
+        return [ENTITY_MIME]
+
+    def contextMenuEvent(self, event) -> None:
+        self.menu_requested.emit(self.itemAt(event.pos()), event.globalPos())
 
     def mousePressEvent(self, event) -> None:
         if self.itemAt(event.position().toPoint()) is None:  # a click on the empty space: nothing selected
@@ -230,6 +278,8 @@ class EntityBoard(QWidget):
         set_tip(self.filter_edit, "Filter", "Shows only the cards whose text contains what you type.")
 
         self.card_list = CardList()
+        self.card_list.kind = plural
+        self.card_list.menu_requested.connect(self._card_menu)
         self.card_list.currentItemChanged.connect(self._current_item_changed)
         self.card_list.insert_pressed.connect(self.add_entity)
         self.card_list.delete_pressed.connect(self.delete_current)
@@ -249,7 +299,12 @@ class EntityBoard(QWidget):
         cards_layout = QVBoxLayout(cards_area)
         cards_layout.setContentsMargins(6, 6, 0, 6)
         cards_layout.addLayout(buttons)
+        self.group_bar = GroupBar(self)
+        self.group_bar.filter_changed.connect(self.apply_filter)
+        cards_layout.addWidget(self.group_bar)
         cards_layout.addWidget(self.cards_stack, 1)
+        self.groups_field = GroupsField(self)
+        form.fields.insertRow(min(1, form.fields.rowCount()), style_of(plural).titles, self.groups_field)
 
         self.form_scroll = QScrollArea()
         self.form_scroll.setWidgetResizable(True)
@@ -297,6 +352,7 @@ class EntityBoard(QWidget):
 
     def show_in_form(self, entity) -> None:
         self.form.show_entity(entity)
+        self.groups_field.show_entity(entity)
 
     # --- board ------------------------------------------------------------
 
@@ -305,6 +361,8 @@ class EntityBoard(QWidget):
         self.new_button.setEnabled(not read_only)
         self.delete_button.setEnabled(not read_only and self.current_entity is not None)
         self.form.set_read_only(read_only)
+        self.group_bar.rebuild()
+        self.groups_field.show_entity(self.current_entity)
 
     def refresh(self) -> None:
         """Shows edits made elsewhere, e.g. a place added from a character's birthplace."""
@@ -317,6 +375,7 @@ class EntityBoard(QWidget):
         self.story = story
         self.form.set_story(story)
         self.filter_edit.clear()
+        self.group_bar.shown = set()
         self.refresh_cards()
 
     def _entity_edited(self, entity) -> None:
@@ -342,6 +401,7 @@ class EntityBoard(QWidget):
             self._fill_item(item, entity)
             self.card_list.addItem(item)
         self.card_list.blockSignals(False)
+        self.group_bar.rebuild()
         self.apply_filter()
         item = self._item(select_id)  # no card chosen: none is selected and the details stay hidden
         if item is None:
@@ -362,6 +422,7 @@ class EntityBoard(QWidget):
         if item is not None:
             if item.isHidden():
                 self.filter_edit.clear()
+                self.group_bar.show_all()
             self.card_list.setCurrentItem(item)
             self.card_list.scrollToItem(item)
 
@@ -395,18 +456,26 @@ class EntityBoard(QWidget):
 
     def apply_filter(self) -> None:
         needle = self.filter_edit.text().casefold().strip()
+        chosen = [self.story.group(group_id) for group_id in self.group_bar.shown]
+        members = {member for group in chosen if group is not None for member in group.member_ids}
         visible = 0
         for row in range(self.card_list.count()):
             item = self.card_list.item(row)
             entity = self.entity(item.data(ID_ROLE))
+            text = ""
+            if entity is not None and needle:  # a group's name finds its cards too
+                text = " ".join([self.search_text(entity)] + [group.name for group in self.story.groups_of(entity.id)])
             shown = entity is not None and self.accepts(entity) \
-                and (not needle or needle in self.search_text(entity).casefold())
+                and (not chosen or entity.id in members) \
+                and (not needle or needle in text.casefold())
             item.setHidden(not shown)
             visible += shown
         if self.card_list.count() == 0:
             self.empty_label.setText("Click “New” to add a new entry.")
         elif visible == 0:
-            self.empty_label.setText(f"No {self.plural} match the filter.")
+            self.empty_label.setText(f"No {self.plural} match the filter."
+                                     if needle or not chosen else f"No {self.plural} in the chosen "
+                                     f"{style_of(self.plural).plural} yet.")
         self.cards_stack.setCurrentWidget(self.card_list if visible else self.empty_label)
 
     def _item(self, entity_id: str | None) -> QListWidgetItem | None:
@@ -418,9 +487,109 @@ class EntityBoard(QWidget):
 
     def _fill_item(self, item: QListWidgetItem, entity) -> None:
         card = self.card(entity)
+        style = style_of(self.plural)
+        groups = [group for group in self.story.groups_of_kind(self.plural) if entity.id in group.member_ids]
+        card.marks = [(style.shape, group.color, group.name or "Unnamed") for group in groups]
         item.setText(card.title)
         item.setData(CARD_ROLE, card)
-        item.setToolTip(tip(esc(card.title), note("Click to edit it in the form")))
+        names = ", ".join(f"<span style='color:{group.color}'>■</span> {esc(group.name)}" for group in groups)
+        item.setToolTip(tip(esc(card.title or "Unnamed"), f"{style.titles}: {names}" if groups else "",
+                            f"{kbd('Click')} to edit it in the form · {kbd('drag')} onto a {style.noun} to put it in",
+                            f"{kbd('Right-click')} for its {style.plural}"))
+
+    # --- groups ----------------------------------------------------------------
+
+    def new_group(self, entity=None):
+        """Asks for a new group's name, purpose and colour; the selected card can go in. Returns the group."""
+        if self.read_only:
+            return None
+        entity = entity if entity is not None else self.current_entity
+        style = style_of(self.plural)
+        name = (self.card(entity).title or "Unnamed") if entity is not None else ""
+        dialog = self.group_dialog(style, None, self.story.next_group_color(self.plural), name)
+        if not self.run_dialog(dialog):
+            return None
+        group = self.story.add_group(self.plural, dialog.name(), dialog.purpose(), dialog.color,
+                                     [entity.id] if entity is not None and dialog.add_card() else [])
+        self._groups_changed()
+        return group
+
+    def edit_group(self, group_id: str) -> None:
+        group = self.story.group(group_id)
+        if self.read_only or group is None:
+            return
+        dialog = self.group_dialog(style_of(self.plural), group, group.color)
+        if not self.run_dialog(dialog):
+            return
+        group.name, group.purpose, group.color = dialog.name(), dialog.purpose(), dialog.color
+        self._groups_changed()
+
+    def delete_group(self, group_id: str) -> None:
+        if self.read_only or self.story.group(group_id) is None:
+            return
+        self.story.remove_group(group_id)
+        self.group_bar.shown.discard(group_id)
+        self._groups_changed()
+
+    def set_in_group(self, group_id: str, entity_id: str, member: bool) -> None:
+        group = self.story.group(group_id)
+        if self.read_only or group is None or (entity_id in group.member_ids) == member:
+            return
+        self.story.set_member(group, entity_id, member)
+        self._groups_changed()
+
+    def group_dialog(self, style, group, color: str, card_name: str = "") -> GroupDialog:
+        return GroupDialog(style, group, color, card_name, self)
+
+    def run_dialog(self, dialog: GroupDialog) -> bool:  # its own method so tests can answer the dialog
+        return dialog.exec() == GroupDialog.DialogCode.Accepted
+
+    def _groups_changed(self) -> None:
+        for row in range(self.card_list.count()):
+            item = self.card_list.item(row)
+            entity = self.entity(item.data(ID_ROLE))
+            if entity is not None:
+                self._fill_item(item, entity)
+        self.group_bar.rebuild()
+        self.apply_filter()
+        self.groups_field.show_entity(self.current_entity)
+        self.card_list.viewport().update()
+        self.changed.emit()
+
+    def _card_menu(self, item, position) -> None:
+        self.card_menu(item).exec(position)
+
+    def card_menu(self, item) -> Menu:
+        """Right-click on a card: its groups to tick, a new group; on the empty space: a new card."""
+        style, editable = style_of(self.plural), not self.read_only
+        menu = Menu(self)
+        entity = self.entity(item.data(ID_ROLE)) if item is not None else None
+        if entity is None:
+            menu.add(f"New {self.noun}", f"New {self.noun}", f"Adds a {self.noun} card.",
+                     slot=self.add_entity, enabled=editable)
+            menu.add(f"New {style.noun}…", f"New {style.noun}", style.meaning,
+                     slot=lambda: self.new_group(), enabled=editable)
+            return menu
+        self.card_list.setCurrentItem(item)
+        name = esc(self.card(entity).title or "Unnamed")
+        groups = self.story.groups_of_kind(self.plural)
+        if groups:
+            menu.addSection(style.titles)
+        for group in groups:
+            inside = entity.id in group.member_ids
+            action = menu.add(group.name or "Unnamed", esc(group.name or "Unnamed"),
+                              f"“{name}” {'leaves' if inside else 'joins'} the {style.noun}.",
+                              slot=lambda _checked=False, group_id=group.id, member=not inside:
+                              self.set_in_group(group_id, entity.id, member), enabled=editable)
+            action.setCheckable(True)
+            action.setChecked(inside)
+            action.setIcon(mark_icon(style.shape, group.color))
+        menu.add(f"New {style.noun} with it…", f"New {style.noun}", f"A new {style.noun}, with “{name}” in it.",
+                 slot=lambda: self.new_group(entity), enabled=editable)
+        menu.addSeparator()
+        menu.add(f"Delete {self.noun}", f"Delete the {self.noun}", f"Removes “{name}” (you are asked first).",
+                 slot=self.delete_current, enabled=editable)
+        return menu
 
     def _current_item_changed(self, item: QListWidgetItem | None, _previous=None) -> None:
         entity = self.entity(item.data(ID_ROLE)) if item is not None else None

@@ -14,6 +14,10 @@ timelines, all in one file.
   default, other European and US book and paper sizes).
 - **Characters**: cards with a form, relationships, and a relationships
   graph.
+- **Groups on every board**, made and named by you: circles of characters,
+  regions of places, fields of technology, collections of objects, threads
+  of events, themes of inspirations. A card can be in several; each group
+  has its own colour and mark, and the bar above the cards filters by them.
 - **Places, Technology, Objects, Events, Inspirations**: boards of cards
   with pictures and galleries (events: without). Technology holds ideas
   for devices, machines and inventions, Objects special things (a sword,

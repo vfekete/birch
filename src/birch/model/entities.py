@@ -80,11 +80,26 @@ class Event:
 class Inspiration:
     title: str = ""
     notes: str = ""
-    tags: list[str] = field(default_factory=list)
+    tags: list[str] = field(default_factory=list)  # before 1.11: became groups (themes) on loading
     link: str = ""
     picture: str = ""
     gallery: list[GalleryPicture] = field(default_factory=list)
     promoted_to: str = ""  # id of the character, place, technology, object or event made from it
+    id: str = field(default_factory=new_id)
+
+
+@dataclass
+class EntityGroup:
+    """A group the user made on a board (family, villains, a city, military tech…).
+
+    `kind` is the board's story list ("characters", "places", …); a card can be in several groups.
+    """
+
+    kind: str = ""
+    name: str = ""
+    purpose: str = ""
+    color: str = ""  # "#rrggbb"
+    member_ids: list[str] = field(default_factory=list)
     id: str = field(default_factory=new_id)
 
 
