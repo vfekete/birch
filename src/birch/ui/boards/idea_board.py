@@ -36,7 +36,7 @@ class IdeaForm(EntityForm):
         notes = len(self.notes_about(entity))
         return Card(title=entity.name.strip(), subtitle=plural(notes, "note") if notes else "",
                     body=entity.description,
-                    pixmap=self.pixmaps.get(entity.picture, self.story.pictures), color_seed=entity.id)
+                    pixmap=self.card_pixmap(entity), color_seed=entity.id)
 
     def fill_extra(self, entity) -> None:
         if entity is None:

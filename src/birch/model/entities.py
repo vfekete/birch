@@ -25,6 +25,7 @@ class Character:
     nature: str = ""
     notes: str = ""
     picture: str = ""  # name of the image inside the .birch file, "" = none
+    picture_crop: list[float] = field(default_factory=list)  # see ui.boards.pictures.crop_rect; [] = middle
     aliases: list[str] = field(default_factory=list)  # other names the text uses (“the Count”)
     gallery: list[GalleryPicture] = field(default_factory=list)  # e.g. in disguise, as a child
     id: str = field(default_factory=new_id)
@@ -37,6 +38,7 @@ class Place:
     details: str = ""
     character_ids: list[str] = field(default_factory=list)
     picture: str = ""
+    picture_crop: list[float] = field(default_factory=list)  # see ui.boards.pictures.crop_rect; [] = middle
     aliases: list[str] = field(default_factory=list)
     gallery: list[GalleryPicture] = field(default_factory=list)
     id: str = field(default_factory=new_id)
@@ -49,6 +51,7 @@ class Technology:
     name: str = ""
     description: str = ""
     picture: str = ""
+    picture_crop: list[float] = field(default_factory=list)  # see ui.boards.pictures.crop_rect; [] = middle
     gallery: list[GalleryPicture] = field(default_factory=list)
     id: str = field(default_factory=new_id)
 
@@ -60,6 +63,7 @@ class StoryObject:
     name: str = ""
     description: str = ""
     picture: str = ""
+    picture_crop: list[float] = field(default_factory=list)  # see ui.boards.pictures.crop_rect; [] = middle
     gallery: list[GalleryPicture] = field(default_factory=list)
     id: str = field(default_factory=new_id)
 
@@ -83,6 +87,7 @@ class Inspiration:
     tags: list[str] = field(default_factory=list)  # before 1.11: became groups (themes) on loading
     link: str = ""
     picture: str = ""
+    picture_crop: list[float] = field(default_factory=list)  # see ui.boards.pictures.crop_rect; [] = middle
     gallery: list[GalleryPicture] = field(default_factory=list)
     promoted_to: str = ""  # id of the character, place, technology, object or event made from it
     id: str = field(default_factory=new_id)

@@ -19,7 +19,8 @@ timelines, all in one file.
   of events, themes of inspirations. A card can be in several; each group
   has its own colour and mark, and the bar above the cards filters by them.
 - **Places, Technology, Objects, Events, Inspirations**: boards of cards
-  with pictures and galleries (events: without). Technology holds ideas
+  with pictures (zoom and move them to choose the part the card shows)
+  and galleries (events: without). Technology holds ideas
   for devices, machines and inventions, Objects special things (a sword,
   a pistol, a locket), whether or not the story uses them. Inspirations
   can be turned into a character, place, technology, object or event.

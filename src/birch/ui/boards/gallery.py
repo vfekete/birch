@@ -27,16 +27,16 @@ from birch.model.entities import GalleryPicture
 from birch.model.serialization import new_id
 from birch.model.story import Story
 from birch.ui.boards.pictures import MAX_GALLERY_SIDE, PixmapCache, image_file_filter, load_picture_file
+from birch.ui.boards.picture_frame import ask_crop
 
 THUMBNAIL = 96
 ID_ROLE = Qt.ItemDataRole.UserRole
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif")
 
 
-def square_thumbnail(pixmap: QPixmap, side: int) -> QPixmap:
-    """The middle of the picture, filling a square (like the cards do)."""
-    scaled = pixmap.scaled(side, side, Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                           Qt.TransformationMode.SmoothTransformation)
+def fitted_thumbnail(pixmap: QPixmap, side: int) -> QPixmap:
+    """The whole picture, as large as fits into a square (its proportions kept)."""
+    scaled = pixmap.scaled(side, side, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
     result = QPixmap(side, side)
     result.fill(Qt.GlobalColor.transparent)
     painter = QPainter(result)
@@ -47,6 +47,7 @@ def square_thumbnail(pixmap: QPixmap, side: int) -> QPixmap:
 
 def caption_tip(caption: str) -> str:
     return tip(esc(caption) if caption else note("No caption"), f"{kbd('Double-click')} to look at it large")
+
 
 class ThumbnailList(QListWidget):
     """Thumbnails in a row; image files dropped on it are added, Delete removes the selected one."""
@@ -131,7 +132,8 @@ class GalleryField(QWidget):
         set_tip(self.add_button, "Add pictures", "Pick image files to add to the gallery.",
                 note("They are stored inside the story file."))
         self.card_button = QPushButton("Use as card picture")
-        set_tip(self.card_button, "Use as card picture", "Shows this picture on the card and at the top of the form.")
+        set_tip(self.card_button, "Use as card picture", "Shows this picture on the card and at the top of the form.",
+                "You choose which part of it.")
         self.card_button.clicked.connect(self.use_as_card_picture)
         self.view_button = QToolButton()
         self.view_button.setText("View")
@@ -180,7 +182,7 @@ class GalleryField(QWidget):
             item.setData(ID_ROLE, picture.id)
             pixmap = self.pixmaps.get(picture.picture, self.story.pictures)
             if pixmap is not None and not pixmap.isNull():
-                item.setIcon(QIcon(square_thumbnail(pixmap, THUMBNAIL)))
+                item.setIcon(QIcon(fitted_thumbnail(pixmap, THUMBNAIL)))
             item.setToolTip(caption_tip(picture.caption))
             self.list.addItem(item)
         self.list.blockSignals(False)
@@ -265,11 +267,21 @@ class GalleryField(QWidget):
         self.refresh(select_row=target)
         self.changed.emit()
 
+    def ask_crop(self, pixmap: QPixmap) -> list[float] | None:  # its own method so tests can answer
+        return ask_crop(pixmap, [], self.window())
+
     def use_as_card_picture(self) -> None:
         picture = self.current()
         if picture is None or self.read_only:
             return
+        pixmap = self.pixmaps.get(picture.picture, self.story.pictures)
+        crop: list[float] | None = []
+        if pixmap is not None and not pixmap.isNull():
+            crop = self.ask_crop(pixmap)
+        if crop is None:
+            return
         self.entity.picture = picture.picture  # shared: the image is stored once
+        self.entity.picture_crop = crop
         self._current_changed()
         self.changed.emit()
 

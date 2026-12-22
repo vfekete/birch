@@ -206,7 +206,7 @@ class CharacterForm(EntityForm):
                 "born", born, f"in {place.name}" if place and place.name else "") if part))
         return Card(title=character.name.strip(), subtitle=" · ".join(details),
                     body=character.nature or character.notes,
-                    pixmap=self.pixmaps.get(character.picture, self.story.pictures), color_seed=character.id)
+                    pixmap=self.card_pixmap(character), color_seed=character.id)
 
     def fill_extra(self, character: Character | None) -> None:
         self.refresh_relationships()

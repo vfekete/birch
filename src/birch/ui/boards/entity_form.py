@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QCheckBox, QFormLayout, QLabel, QLineEdit, QPlainTextEdit, QVBoxLayout, QWidget
 
 from birch.model.story import Story
@@ -55,6 +56,9 @@ class EntityForm(QWidget):
 
     def card_for(self, entity) -> Card:
         raise NotImplementedError
+
+    def card_pixmap(self, entity) -> QPixmap | None:
+        return self.pixmaps.framed(entity.picture, self.story.pictures, entity.picture_crop)
 
     def fill_extra(self, entity) -> None:
         """Shows what the bound fields don't (called while loading)."""
@@ -191,9 +195,7 @@ class EntityForm(QWidget):
             else:
                 widget.setEnabled(not read_only)
         if self.picture_field is not None:
-            self.picture_field.choose_button.setEnabled(not read_only)
-            self.picture_field.remove_button.setEnabled(not read_only and bool(
-                self.entity is not None and self.entity.picture))
+            self.picture_field.set_read_only(read_only)
         if self.gallery is not None:
             self.gallery.set_read_only(read_only)
         self.extra_read_only(read_only)

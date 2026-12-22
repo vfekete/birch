@@ -2,6 +2,18 @@
 
 Follows [semantic versioning](https://semver.org).
 
+## 1.12.0 — Framing card pictures
+- Choosing a card picture (or **Use as card picture** in a gallery) opens a
+  small window with the picture under a square: drag to move it, zoom with
+  the wheel or the slider, or press **Whole picture** / **Fill the square**.
+  The square never changes its proportions; Cancel changes nothing.
+- **Adjust picture…** opens it again any time: the story keeps the whole
+  picture and only remembers the frame (`picture_crop`).
+- Card pictures are stored up to 1600 px a side (was 600), so zooming in
+  stays sharp. Pictures added before keep their size.
+- Gallery thumbnails show the whole picture in its own proportions instead
+  of cutting it to a square.
+
 ## 1.11.0 — Groups on the boards
 - Every board can group its cards, in groups you make and name yourself
   (nothing is predefined), each named and marked after what the board

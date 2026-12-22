@@ -36,6 +36,9 @@ def no_unexpected_dialogs(monkeypatch):
     def unexpected(*args, **kwargs):
         raise AssertionError(f"unexpected dialog: {args[1:3]}")
 
+    from birch.ui.boards.picture_frame import PictureFrameDialog
+
+    monkeypatch.setattr(PictureFrameDialog, "exec", unexpected)
     for name in ("question", "critical", "warning", "information"):
         monkeypatch.setattr(QMessageBox, name, unexpected)
     monkeypatch.setattr(QFileDialog, "getOpenFileName", unexpected)
