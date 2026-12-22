@@ -72,7 +72,7 @@ class InspirationForm(EntityForm):
             parts.append(f"→ {display_name(getattr(promoted, 'name', '') or getattr(promoted, 'title', ''))}")
         body = inspiration.notes or inspiration.link
         return Card(title=inspiration.title.strip(), subtitle=" · ".join(parts), body=body,
-                    pixmap=self.pixmaps.get(inspiration.picture, self.story.pictures), color_seed=inspiration.id)
+                    pixmap=self.card_pixmap(inspiration), color_seed=inspiration.id)
 
     def fill_extra(self, inspiration: Inspiration | None) -> None:
         if inspiration is None:
@@ -138,6 +138,7 @@ class InspirationsBoard(EntityBoard):
             extension = inspiration.picture.rsplit(".", 1)[-1]
             created.picture = f"{created.id}-{new_id()[:8]}.{extension}"
             self.story.pictures[created.picture] = self.story.pictures[inspiration.picture]
+            created.picture_crop = list(inspiration.picture_crop)
         if hasattr(created, "gallery"):
             created.gallery = [GalleryPicture(picture=item.picture, caption=item.caption)
                                for item in inspiration.gallery]  # the images themselves are shared

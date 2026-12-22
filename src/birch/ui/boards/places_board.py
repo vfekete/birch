@@ -68,7 +68,7 @@ class PlaceForm(EntityForm):
         if born:
             parts.append(f"{born} born here")
         return Card(title=place.name.strip(), subtitle=" · ".join(parts), body=place.description or place.details,
-                    pixmap=self.pixmaps.get(place.picture, self.story.pictures), color_seed=place.id)
+                    pixmap=self.card_pixmap(place), color_seed=place.id)
 
     def fill_extra(self, place: Place | None) -> None:
         if place is None:

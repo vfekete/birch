@@ -26,6 +26,7 @@ from birch.model.serialization import new_id
 from birch.model.story import Story
 from birch.ui.boards.entity_board import Card, draw_picture
 from birch.ui.boards.pictures import PixmapCache, image_file_filter, load_picture_file
+from birch.ui.boards.picture_frame import ask_crop
 
 PICTURE_SIDE = 120
 CHECKLIST_ROWS = 6
@@ -53,12 +54,17 @@ class PictureField(QWidget):
         self.choose_button.clicked.connect(self.choose)
         set_tip(self.choose_button, "Choose a picture", "The picture on the card and at the top of the form.",
                 note("It is stored inside the story file."))
+        self.adjust_button = QPushButton("Adjust picture…")
+        self.adjust_button.clicked.connect(self.adjust)
+        set_tip(self.adjust_button, "Adjust the picture", "Zoom and move it to choose the part the card shows.",
+                note("The whole picture stays in the story file."))
         self.remove_button = QPushButton("Remove picture")
         self.remove_button.clicked.connect(self.remove_picture)
         set_tip(self.remove_button, "Remove the picture", "The card shows its initials again.")
         buttons = QVBoxLayout()
         buttons.addStretch()
         buttons.addWidget(self.choose_button)
+        buttons.addWidget(self.adjust_button)
         buttons.addWidget(self.remove_button)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -83,7 +89,17 @@ class PictureField(QWidget):
         draw_picture(painter, QRect(0, 0, PICTURE_SIDE, PICTURE_SIDE), self.card_for(self.entity))
         painter.end()
         self.label.setPixmap(canvas)
-        self.remove_button.setEnabled(bool(self.entity.picture) and self.choose_button.isEnabled())
+        self._update_buttons()
+
+    def set_read_only(self, read_only: bool) -> None:
+        self.choose_button.setEnabled(not read_only)
+        self._update_buttons()
+
+    def _update_buttons(self) -> None:
+        name = self.entity.picture if self.entity is not None else ""
+        editable = self.choose_button.isEnabled()
+        self.remove_button.setEnabled(editable and bool(name))
+        self.adjust_button.setEnabled(editable and name in self.story.pictures)
 
     def ask_picture_path(self) -> str:
         path, _filter = QFileDialog.getOpenFileName(self, "Choose a picture", "", image_file_filter())
@@ -94,22 +110,45 @@ class PictureField(QWidget):
             return
         path = self.ask_picture_path()
         if path:
-            self.set_picture_from_file(path)
+            self.set_picture_from_file(path, frame=True)
 
-    def set_picture_from_file(self, path: str) -> bool:
+    def ask_crop(self, pixmap: QPixmap, crop: list[float]) -> list[float] | None:  # tests answer it
+        return ask_crop(pixmap, crop, self.window())
+
+    def adjust(self) -> None:
+        """Lets the user choose the part of the picture the card shows."""
+        pixmap = self.pixmaps.get(self.entity.picture, self.story.pictures) if self.entity is not None else None
+        if pixmap is None or pixmap.isNull():
+            return
+        crop = self.ask_crop(pixmap, self.entity.picture_crop)
+        if crop is not None and crop != self.entity.picture_crop:
+            self.entity.picture_crop = crop
+            self.refresh()
+            self.changed.emit()
+
+    def set_picture_from_file(self, path: str, frame: bool = False) -> bool:
+        """With `frame`, the user frames it first; cancelling keeps the picture there was."""
         loaded = load_picture_file(path)
         if loaded is None:
             QMessageBox.warning(self, "Picture", "This file can't be read as a picture.")
             return False
         data, extension = loaded
-        self.set_picture_data(data, extension)
+        crop: list[float] | None = []
+        if frame:
+            pixmap = QPixmap()
+            pixmap.loadFromData(data)
+            crop = self.ask_crop(pixmap, [])
+            if crop is None:
+                return False
+        self.set_picture_data(data, extension, crop)
         return True
 
-    def set_picture_data(self, data: bytes, extension: str) -> None:
+    def set_picture_data(self, data: bytes, extension: str, crop: list[float]) -> None:
         self._drop_picture()
         name = f"{self.entity.id}-{new_id()[:8]}.{extension}"
         self.story.pictures[name] = data
         self.entity.picture = name
+        self.entity.picture_crop = crop
         self.refresh()
         self.changed.emit()
 
@@ -122,6 +161,7 @@ class PictureField(QWidget):
     def _drop_picture(self) -> None:
         # The image itself stays in story.pictures: the gallery may show it too; saving drops unused ones.
         self.entity.picture = ""
+        self.entity.picture_crop = []
 
 
 class PlaceCombo(QComboBox):

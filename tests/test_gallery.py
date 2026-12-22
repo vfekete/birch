@@ -64,10 +64,12 @@ def test_unreadable_files_are_reported(board, tmp_path, monkeypatch):
     assert "notes.png" in warnings[0]
 
 
-def test_use_as_card_picture_shares_the_image(board, tmp_path):
+def test_use_as_card_picture_shares_the_image(board, tmp_path, monkeypatch):
     gallery, anna = gallery_of(board), board.story.characters[0]
+    monkeypatch.setattr(gallery, "ask_crop", lambda _pixmap: [0.5, 0.5, 2.0])
     gallery.add_files([image(tmp_path / "a.png")])
     gallery.card_button.click()
+    assert anna.picture_crop == [0.5, 0.5, 2.0]
     assert anna.picture == anna.gallery[0].picture and not gallery.card_button.isEnabled()
     assert board.card(anna).pixmap is not None
     board.character_form.picture_field.remove_button.click()  # the card picture only
